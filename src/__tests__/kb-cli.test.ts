@@ -41,6 +41,16 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["search", "x", "--tier", "high"])).toThrow();
     expect(() => parseArgs(["search", "x", "--limit"])).toThrow();
   });
+
+  it("rejects an out-of-range --tier and an unknown --trust", () => {
+    expect(() => parseArgs(["search", "x", "--tier", "0"])).toThrow();
+    expect(() => parseArgs(["search", "x", "--tier", "4"])).toThrow();
+    expect(() => parseArgs(["search", "x", "--trust", "verified"])).toThrow();
+  });
+
+  it("case-normalises a valid --trust value", () => {
+    expect(parseArgs(["search", "x", "--trust", "Canonical"]).options.trust).toEqual(["canonical"]);
+  });
 });
 
 describe("formatResult", () => {
@@ -72,6 +82,33 @@ describe("formatResult", () => {
     expect(text).toContain("records/01J9Z6H8Q0X4K3M2N1P5R7T9V0.md");
     expect(text).toContain("Matching index entries");
     expect(text).not.toContain("reserves a clinician slot");
+  });
+
+  it("labels a filter-only query as (no query), not (all records)", () => {
+    const index = SqliteIndex.build([
+      {
+        frontmatter: {
+          id: "01J9Z6H8Q0X4K3M2N1P5R7T9V0",
+          title: "Booking a video meeting",
+          summary: "How a patient books a video appointment.",
+          tier: 2,
+          trust: "canonical",
+          repos: ["kry-meeting"],
+          concepts: ["booking-flow"],
+          capabilities: ["scheduling"],
+          aliases: [],
+          citations: [],
+          author: "agent:test",
+          created: "2026-07-01",
+          last_verified: "2026-07-01",
+        },
+        body: "The booking service reserves a clinician slot.\n",
+      },
+    ]);
+    const text = formatResult(search(index, "", { repos: ["kry-meeting"] }));
+    index.close();
+    expect(text).toContain("(no query)");
+    expect(text).not.toContain("(all records)");
   });
 });
 

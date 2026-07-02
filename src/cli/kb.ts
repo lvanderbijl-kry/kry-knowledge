@@ -92,12 +92,24 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       case "--tier":
         for (const raw of splitValues(takeValue(arg, rest[++i]))) {
           const tier = Number(raw);
-          if (!Number.isInteger(tier)) throw new ArgError(`--tier expects an integer, got ${raw}`);
+          // The record schema only permits tiers 1/2/3; reject anything else up
+          // front so a typo fails clearly instead of silently matching nothing.
+          if (!Number.isInteger(tier) || tier < 1 || tier > 3) {
+            throw new ArgError(`--tier expects 1, 2 or 3, got ${raw}`);
+          }
           tiers.push(tier);
         }
         break;
       case "--trust":
-        trusts.push(...splitValues(takeValue(arg, rest[++i])));
+        for (const raw of splitValues(takeValue(arg, rest[++i]))) {
+          // The record schema only permits proposed|canonical; normalise case
+          // and reject anything else so a typo fails clearly, not silently.
+          const trust = raw.toLowerCase();
+          if (trust !== "proposed" && trust !== "canonical") {
+            throw new ArgError(`--trust expects 'proposed' or 'canonical', got ${raw}`);
+          }
+          trusts.push(trust);
+        }
         break;
       case "--limit": {
         const raw = takeValue(arg, rest[++i]);
@@ -140,7 +152,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 /** Render a tier-1 slice as human-readable text. */
 export function formatResult(result: SearchResult): string {
   const lines: string[] = [];
-  const scope = result.match ? `"${result.query}"` : "(all records)";
+  // `match` is null both for a whole-corpus listing and a filter-only query, so
+  // a "(all records)" label would misdescribe the filtered case — use a neutral
+  // "(no query)" that is accurate whenever there is no free-text match.
+  const scope = result.match ? `"${result.query}"` : "(no query)";
   const noun = result.total === 1 ? "record matches" : "records match";
   lines.push(`${result.total} ${noun} ${scope}`);
   lines.push("");

@@ -32,8 +32,11 @@ export function recordPath(id: string): string {
 // and aliases are the highest-signal match locations, so they outweigh a body hit.
 export const BM25_WEIGHTS = { title: 10, summary: 5, body: 1, aliases: 8 } as const;
 
+// `IF NOT EXISTS` throughout so opening an existing on-disk index (the persisted
+// case the constructor advertises) is a no-op rather than a "table already
+// exists" error.
 const SCHEMA = `
-CREATE TABLE records (
+CREATE TABLE IF NOT EXISTS records (
   rowid   INTEGER PRIMARY KEY,
   id      TEXT    NOT NULL UNIQUE,
   path    TEXT    NOT NULL,
@@ -43,15 +46,15 @@ CREATE TABLE records (
   trust   TEXT    NOT NULL
 );
 
-CREATE TABLE record_tags (
+CREATE TABLE IF NOT EXISTS record_tags (
   record_rowid INTEGER NOT NULL,
   kind         TEXT    NOT NULL,
   value        TEXT    NOT NULL
 );
-CREATE INDEX idx_record_tags ON record_tags (kind, value);
-CREATE INDEX idx_record_tags_rowid ON record_tags (record_rowid);
+CREATE INDEX IF NOT EXISTS idx_record_tags ON record_tags (kind, value);
+CREATE INDEX IF NOT EXISTS idx_record_tags_rowid ON record_tags (record_rowid);
 
-CREATE VIRTUAL TABLE records_fts USING fts5 (
+CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5 (
   title, summary, body, aliases,
   tokenize = 'unicode61'
 );
@@ -127,9 +130,20 @@ export class SqliteIndex {
     }
   }
 
-  /** Add many records. */
+  /**
+   * Add many records. Wrapped in a single transaction so a boot-time rebuild
+   * over the whole corpus commits once rather than autocommitting per record —
+   * far less write amplification. Rolls back on error to leave a clean index.
+   */
   addAll(records: Iterable<KnowledgeRecord>): void {
-    for (const record of records) this.add(record);
+    this.db.exec("BEGIN");
+    try {
+      for (const record of records) this.add(record);
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   /** Close the underlying database. */
