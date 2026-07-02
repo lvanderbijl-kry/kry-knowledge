@@ -29,8 +29,16 @@ export function createRequestHandler(config: AppConfig): http.RequestListener {
   return (req, res) => {
     const method = req.method ?? "GET";
     const rawUrl = req.url ?? "/";
-    const url = new URL(rawUrl, "http://localhost");
-    const path = normalisePath(url.pathname);
+    // A malformed request target (e.g. bad percent-encoding, invalid host in a
+    // protocol-relative target) makes new URL() throw. An uncaught throw in the
+    // request listener would crash the process, so reject with 400 instead.
+    let path: string;
+    try {
+      path = normalisePath(new URL(rawUrl, "http://localhost").pathname);
+    } catch {
+      sendJson(res, 400, { error: "bad_request" });
+      return;
+    }
 
     // Health check. The ALB target-group health check hits
     // /api/knowledge-service/_health, which normalises to /_health; /health and

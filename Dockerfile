@@ -17,6 +17,10 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
+# /app is populated as root above; hand it to the unprivileged runtime user so
+# the service (which clones/pulls the corpus repo on boot) can write here
+# without hitting EACCES after dropping privileges.
+RUN chown -R node:node /app
 USER node
 EXPOSE 8080
 CMD ["node", "dist/index.js"]
