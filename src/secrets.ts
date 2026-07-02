@@ -45,7 +45,16 @@ function parseSecretRefs(raw: string): SecretRef[] {
       console.error(`[secrets] ignoring malformed KRY_SECRETS entry: ${pair}`);
       continue;
     }
-    refs.push({ name: pair.slice(0, eq), arn: pair.slice(eq + 1) });
+    const name = pair.slice(0, eq);
+    const arn = pair.slice(eq + 1);
+    // An empty right-hand side would call GetParameter with an empty Name — a
+    // guaranteed failure that only obscures the real config problem. Skip it,
+    // logging the env-var name (never any value).
+    if (!arn) {
+      console.error(`[secrets] ignoring KRY_SECRETS entry with empty ARN: ${name}`);
+      continue;
+    }
+    refs.push({ name, arn });
   }
   return refs;
 }

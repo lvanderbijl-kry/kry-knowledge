@@ -131,8 +131,21 @@ export class GitCorpus {
       .join(" ");
   }
 
-  /** Remove the token from a string, in case git echoed the header back. */
+  /**
+   * Remove the credential from a string, in case git echoed the header back. We
+   * strip both the raw token *and* the base64 `Basic` value from
+   * {@link authArgs} — that value is `base64("x-access-token:<token>")`, i.e. a
+   * trivially reversible encoding of the token, so leaving it in a propagated
+   * error message would leak the token just as surely as the raw form. A final
+   * regex redacts any residual `Authorization: <scheme> <value>` header as a
+   * backstop.
+   */
   private scrub(text: string): string {
-    return this.token ? text.split(this.token).join("<redacted>") : text;
+    let out = text;
+    if (this.token) {
+      const basic = Buffer.from(`x-access-token:${this.token}`).toString("base64");
+      out = out.split(this.token).join("<redacted>").split(basic).join("<redacted>");
+    }
+    return out.replace(/Authorization:\s*\S+\s+\S+/gi, "Authorization: <redacted>");
   }
 }
