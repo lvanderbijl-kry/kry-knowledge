@@ -50,6 +50,20 @@ concepts:
       - clinics
       - care units
 
+  # Added while seeding the two real corpora (Phase 1). `care_recipient` is the
+  # France-only relational entity mediating user→patient; it is *not* a care
+  # facility, so it earns its own slug rather than collapsing into care-facilities.
+  - slug: care-recipient
+    label: Care recipient (France model)
+    description: The France-only relational/administrative entity linking a user to a patient within a data controller.
+    aliases:
+      - care recipient
+      - care_recipient
+      - care recipients
+      - care_recipients_patients
+      - france multi-tenancy
+      - carte vitale
+
 capabilities:
   - slug: access-control
     label: Access control
@@ -81,3 +95,51 @@ capabilities:
     aliases:
       - retrieval
       - full text search
+
+  # Added while seeding the two real corpora (Phase 1).
+  - slug: messaging
+    label: Messaging
+    description: Notifications and message-bus delivery to users/patients (broader than SMS — email, push, async events).
+    aliases:
+      - notifications
+      - message bus
+      - notification engine
+      - recipients
+      - event consumers
+
+  - slug: payments
+    label: Payments & invoicing
+    description: Charging, invoicing and reimbursement flows.
+    aliases:
+      - invoicing
+      - billing
+      - reimbursement
+      - payment
+
+  - slug: data-model
+    label: Data model
+    description: Database schema, tables and cardinality — the persisted shape of an entity.
+    aliases:
+      - schema
+      - database schema
+      - data modelling
+      - tables
+
+  - slug: service-integration
+    label: Service integration
+    description: Inter-service communication — HMAC-authenticated internal calls and service dependencies.
+    aliases:
+      - inter-service
+      - service to service
+      - hmac
+      - feign
+      - service calls
+
+  - slug: test-data-generation
+    label: Test data generation
+    description: Producing and seeding synthetic test data and reproducible test scenarios.
+    aliases:
+      - test data
+      - test data generation
+      - seeding
+      - fixtures
