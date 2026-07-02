@@ -1,4 +1,7 @@
 # platform-tools account (587325730642), production workspace.
+# ssm_arn_template is reserved for wiring per-parameter ARNs into the task's
+# `secrets` once real secrets land; it is NOT referenced by main.tf yet.
+# ssm_wildcard_arn backs the execution-role SSM read policy in main.tf today.
 ssm_arn_template = "arn:aws:ssm:eu-west-1:587325730642:parameter/Production/knowledge-service/%s"
 ssm_wildcard_arn = "arn:aws:ssm:eu-west-1:587325730642:parameter/Production/knowledge-service/*"
 

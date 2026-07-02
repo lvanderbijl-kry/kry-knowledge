@@ -1,5 +1,5 @@
-# A / AAAA records pointing knowledge.platform.kry.pet at Dave's public ALB, so
-# the host-header ALB rules in main.tf are reachable by name.
+# A (IPv4 alias) records pointing knowledge.platform.kry.pet at Dave's public
+# ALB, so the host-header ALB rules in main.tf are reachable by name.
 resource "aws_route53_record" "public" {
   zone_id = module.environment.environment.markets.hosted_zones["platform.kry.pet"].public_zone_id
   name    = "knowledge"
