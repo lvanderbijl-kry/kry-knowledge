@@ -9,9 +9,10 @@
     "copy:assets": "mkdir -p dist/corpus && cp src/corpus/*.yaml dist/corpus/",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
+    "kb": "NODE_OPTIONS=--experimental-sqlite tsx src/cli/kb.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "test": "NODE_OPTIONS=--experimental-sqlite vitest run",
+    "test:watch": "NODE_OPTIONS=--experimental-sqlite vitest"
   },
   "dependencies": {
     "yaml": "^2.4.0",
