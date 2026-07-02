@@ -34,10 +34,24 @@ function encodeTime(time: number, len: number): string {
   return out;
 }
 
+/**
+ * Draw a single in-range encoding index from `rng`. Guards the documented
+ * `[0, 1)` contract so a misbehaving injected rng (returning 1, a negative, or a
+ * non-finite value) fails loudly here rather than silently producing an
+ * `ENCODING[undefined]` and a corrupt ULID string.
+ */
+function randomIndex(rng: Rng): number {
+  const r = rng();
+  if (!Number.isFinite(r) || r < 0 || r >= 1) {
+    throw new RangeError(`rng() must return a value in [0, 1); got: ${r}`);
+  }
+  return Math.floor(r * ENCODING_LEN);
+}
+
 function encodeRandom(len: number, rng: Rng): string {
   let out = "";
   for (let i = 0; i < len; i++) {
-    out += ENCODING[Math.floor(rng() * ENCODING_LEN)];
+    out += ENCODING[randomIndex(rng)];
   }
   return out;
 }
@@ -67,7 +81,7 @@ export function monotonicUlidFactory(
   let lastRandom: number[] = [];
 
   const drawRandom = (): number[] =>
-    Array.from({ length: RANDOM_LEN }, () => Math.floor(rng() * ENCODING_LEN));
+    Array.from({ length: RANDOM_LEN }, () => randomIndex(rng));
 
   const increment = (chars: number[]): number[] => {
     const next = [...chars];

@@ -128,8 +128,10 @@ export class RecordStore {
   append(draft: RecordDraft, body: string): KnowledgeRecord {
     const today = toIsoDate(this.now());
     const frontmatter = {
-      id: this.nextId(),
       ...draft,
+      // Store-owned fields come after `...draft` so they are authoritative: even a
+      // `draft as any` carrying its own `id` can never override the generated ULID.
+      id: this.nextId(),
       created: draft.created ?? today,
       last_verified: draft.last_verified ?? today,
       aliases: [...(draft.aliases ?? [])],
