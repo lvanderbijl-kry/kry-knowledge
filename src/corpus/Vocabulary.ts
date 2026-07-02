@@ -9,10 +9,16 @@ import fs from "node:fs";
 import YAML from "yaml";
 import { z } from "zod";
 
+/** Canonical slug shape: lowercase alphanumerics joined by single hyphens (kebab-case). */
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 /** One glossary term: its canonical slug plus optional label/description and aliases. */
 const vocabEntrySchema = z
   .object({
-    slug: z.string().min(1),
+    slug: z
+      .string()
+      .min(1)
+      .regex(SLUG_PATTERN, "slug must be kebab-case (lowercase letters, digits and single hyphens)"),
     label: z.string().optional(),
     description: z.string().optional(),
     aliases: z.array(z.string().min(1)).default([]),

@@ -29,7 +29,7 @@ citations:
   - ref: "kry-user/src/SelectPatientQuery.java:142"
     snapshot_sha: ab12cd34
     captured: 2026-07-02
-author: leander.vanderbijl@kry.se
+author: agent:unit-test
 created: 2026-07-02
 last_verified: 2026-07-02
 ---
