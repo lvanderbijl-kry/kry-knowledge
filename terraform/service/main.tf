@@ -37,12 +37,18 @@ module "service" {
     },
   ]
 
-  # Corpus git credential. The service clones webbhalsa/kry-knowledge on boot and
-  # needs a write-capable token; it is created out-of-band in SSM and surfaced to
-  # the container as GIT_TOKEN (via the module's KRY_SECRETS bootstrap), which
-  # src/secrets.ts resolves before loadConfig(). The MCP bearer token is wired with
-  # the write path in later work. The execution role's ssm:GetParameters grant
-  # (aws_iam_role_policy below) already covers the whole service parameter path.
+  # Corpus git credential. The service clones webbhalsa/kry-knowledge on boot. This
+  # is a *native ECS task-definition secret*: the ECS agent fetches the parameter
+  # from SSM using the task's execution role (the ssm:GetParameters grant in
+  # aws_iam_role_policy.execution_secrets below) and injects the value directly into
+  # the container as GIT_TOKEN — so it is present in process.env at boot without any
+  # in-app resolution. (src/secrets.ts also carries a defensive KRY_SECRETS resolver
+  # for the Krystals convention, but it is a no-op here since KRY_SECRETS is unset.)
+  #
+  # For read-path work (C8) a read-only corpus token/deploy-key is sufficient; the
+  # write-capable scope is only needed by the later write-path work. The token is
+  # provisioned out-of-band in SSM, so its scope is set there — noting the accepted
+  # over-grant until the write path lands. The MCP bearer token is wired then too.
   secrets = [
     {
       name      = "GIT_TOKEN"

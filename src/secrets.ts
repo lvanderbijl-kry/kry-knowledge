@@ -1,19 +1,27 @@
 // KRY_SECRETS bootstrap — resolve SSM-backed secrets into process.env at startup.
 //
-// The Kry ECS module does not use native ECS `secrets`; instead it injects a
-// single `KRY_SECRETS` env var holding space-separated `NAME=SSM_ARN` pairs. This
-// is a Krystals/JVM convention (the JVM resolves it at startup). We replicate it
-// for Node.js — exactly as release-monitor does — so `loadConfig()` and any
-// `requireEnv()` afterwards see the real values.
+// Mechanism note: in the deployed environment this function is DEFENSIVE and
+// normally a no-op. The Kry `public_service` terraform module wires the corpus
+// git-token as a *native ECS task-definition secret* (`secrets = [{name,
+// valueFrom}]` in terraform/service/main.tf) — the ECS agent fetches it from SSM
+// using the task's *execution role* and injects the value straight into the
+// container as `GIT_TOKEN`, so `KRY_SECRETS` is unset at runtime and this code
+// path never runs. release-monitor uses the identical shape.
 //
-// We use the batch `GetParameters` API (a single call per chunk) rather than one
-// `GetParameter` per secret: it matches the `ssm:GetParameters` IAM action the
-// service's execution role is granted, and needs fewer round-trips on boot.
+// We still ship this resolver — mirroring release-monitor — for the Krystals/JVM
+// `KRY_SECRETS` convention (space-separated `NAME=SSM_ARN` pairs) in case a
+// deployment surfaces secrets that way instead. If `KRY_SECRETS` is ever set,
+// note the resolver runs under the *task role*, which would then also need an
+// `ssm:GetParameter` grant (the execution-role grant only covers native ECS
+// injection).
+//
+// We fetch one parameter per `GetParameter` call and assign the value under the
+// locally-parsed name — matching the reference exactly. This deliberately avoids
+// the batch `GetParameters` API, whose response echoes the parameter *name/path*
+// (not the requested ARN) in `Parameter.Name`, which makes matching results back
+// to env-var names error-prone when the input carries full ARNs.
 
-import { SSMClient, GetParametersCommand } from "@aws-sdk/client-ssm";
-
-/** `GetParameters` accepts at most 10 names per request. */
-const SSM_BATCH_LIMIT = 10;
+import { SSMClient, GetParameterCommand } from "@aws-sdk/client-ssm";
 
 /** A parsed `NAME=arn` pair from KRY_SECRETS. */
 interface SecretRef {
@@ -23,10 +31,7 @@ interface SecretRef {
 
 /** The subset of SSMClient we depend on — injectable so tests need no live AWS. */
 export interface SsmParameterFetcher {
-  send(command: GetParametersCommand): Promise<{
-    Parameters?: Array<{ Name?: string; Value?: string }>;
-    InvalidParameters?: string[];
-  }>;
+  send(command: GetParameterCommand): Promise<{ Parameter?: { Value?: string } }>;
 }
 
 /** Split KRY_SECRETS into `NAME=arn` pairs, ignoring blanks and malformed entries. */
@@ -45,13 +50,6 @@ function parseSecretRefs(raw: string): SecretRef[] {
   return refs;
 }
 
-/** Split an array into consecutive chunks of at most `size`. */
-function chunk<T>(items: readonly T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-}
-
 export interface LoadSecretsOptions {
   /** Injectable SSM client for tests; defaults to a real client for AWS_REGION. */
   readonly client?: SsmParameterFetcher;
@@ -60,11 +58,13 @@ export interface LoadSecretsOptions {
 /**
  * Resolve every secret named in `KRY_SECRETS` from SSM Parameter Store and set it
  * on `process.env` under its declared name. A no-op when `KRY_SECRETS` is unset
- * (local dev / tests supply env directly). Existing `process.env` values are
- * overwritten so the SSM value always wins.
+ * (the normal deployed case — see the module note — and local dev / tests, which
+ * supply env directly). Existing `process.env` values are overwritten so the SSM
+ * value always wins.
  *
  * Never logs a secret's value; on a per-parameter failure it logs the *name* only
- * and continues, so one bad secret doesn't sink the whole boot.
+ * and continues, so one bad secret doesn't sink the whole boot. A required secret
+ * that fails to resolve surfaces later as a clear `requireEnv()` error.
  */
 export async function loadKrySecrets(opts: LoadSecretsOptions = {}): Promise<void> {
   const raw = process.env["KRY_SECRETS"];
@@ -77,26 +77,22 @@ export async function loadKrySecrets(opts: LoadSecretsOptions = {}): Promise<voi
   // The real SSMClient.send is heavily overloaded; narrow it to the one shape we use.
   const client: SsmParameterFetcher =
     opts.client ?? (new SSMClient({ region }) as unknown as SsmParameterFetcher);
-  const byArn = new Map(refs.map((r) => [r.arn, r.name]));
 
-  for (const batch of chunk(refs, SSM_BATCH_LIMIT)) {
-    const names = batch.map((r) => r.arn);
-    try {
-      const result = await client.send(
-        new GetParametersCommand({ Names: names, WithDecryption: true }),
-      );
-      for (const param of result.Parameters ?? []) {
-        const envName = param.Name ? byArn.get(param.Name) : undefined;
-        if (envName && param.Value !== undefined) process.env[envName] = param.Value;
+  // One GetParameter call per ref, assigning under the locally-parsed name — so the
+  // env var is set regardless of what `Parameter.Name` echoes back. Runs in parallel.
+  await Promise.all(
+    refs.map(async (ref) => {
+      try {
+        const result = await client.send(
+          new GetParameterCommand({ Name: ref.arn, WithDecryption: true }),
+        );
+        const value = result.Parameter?.Value;
+        if (value !== undefined) process.env[ref.name] = value;
+        else console.error(`[secrets] SSM parameter has no value: ${ref.name}`);
+      } catch (err) {
+        // Log the affected env-var name only (never the value) and continue.
+        console.error(`[secrets] failed to load SSM parameter ${ref.name}:`, err);
       }
-      for (const invalid of result.InvalidParameters ?? []) {
-        console.error(`[secrets] SSM parameter not found: ${byArn.get(invalid) ?? "<unknown>"}`);
-      }
-    } catch (err) {
-      // Log the affected env-var names (never the ARNs' values) and continue;
-      // a missing required secret surfaces later as a clear requireEnv() error.
-      const affected = batch.map((r) => r.name).join(", ");
-      console.error(`[secrets] failed to load SSM parameters (${affected}):`, err);
-    }
-  }
+    }),
+  );
 }

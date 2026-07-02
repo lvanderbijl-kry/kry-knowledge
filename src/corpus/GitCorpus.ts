@@ -89,6 +89,11 @@ export class GitCorpus {
    * Refresh the working copy to the remote's current tip. Fast-forward only — the
    * checkout is derived and never carries local commits the read path cares about,
    * so a divergence is a bug, not something to silently merge.
+   *
+   * Tradeoff: a force-push to the corpus tip makes this non-fast-forward, so `pull`
+   * fails and a *warm* container stays on its last good checkout. That is tolerable
+   * because Fargate's FS is ephemeral — each task clones fresh on boot, so the next
+   * deploy/restart recovers; only in-container refreshes are affected.
    */
   async pull(): Promise<void> {
     await this.git(["-C", this.dir, ...this.authArgs(), "pull", "--ff-only", "--depth", "1"]);
