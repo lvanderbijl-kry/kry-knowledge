@@ -37,10 +37,18 @@ module "service" {
     },
   ]
 
-  # No task secrets yet. The corpus git token and MCP bearer token are created
-  # out-of-band under /Production/knowledge-service/* and wired in later work;
-  # the execution role already has read access via aws_iam_role_policy below.
-  secrets = []
+  # Corpus git credential. The service clones webbhalsa/kry-knowledge on boot and
+  # needs a write-capable token; it is created out-of-band in SSM and surfaced to
+  # the container as GIT_TOKEN (via the module's KRY_SECRETS bootstrap), which
+  # src/secrets.ts resolves before loadConfig(). The MCP bearer token is wired with
+  # the write path in later work. The execution role's ssm:GetParameters grant
+  # (aws_iam_role_policy below) already covers the whole service parameter path.
+  secrets = [
+    {
+      name      = "GIT_TOKEN"
+      valueFrom = format(var.ssm_arn_template, "git-token")
+    },
+  ]
 }
 
 # ── Public ALB registration: Entra OIDC for humans, token-bypass for machines ─

@@ -2,15 +2,34 @@
 //
 // Mirrors the release-monitor `requireEnv()` style: `requireEnv()` fails fast on
 // a missing/empty required variable, while optional values fall back to sane
-// defaults. The skeleton has no mandatory secrets yet — `requireEnv()` is
-// exported here so later work (corpus git token, MCP bearer token, …) can adopt
-// the same validation without reinventing it.
+// defaults. Secrets (the corpus `git-token`, MCP bearer token, …) reach the
+// process as env vars via the KRY_SECRETS → SSM bootstrap in `secrets.ts`, which
+// runs before `loadConfig()` so the values are already present here.
+
+import os from "node:os";
+import path from "node:path";
+
+/** Where the corpus lives and how to reach it (see docs/PLAN.md §4). */
+export interface CorpusConfig {
+  /** Git URL of the corpus repo, cloned on boot. Overridable via CORPUS_REPO_URL. */
+  readonly repoUrl: string;
+  /** Local checkout path for the clone. Overridable via CORPUS_DIR. */
+  readonly dir: string;
+  /**
+   * Git credential for cloning the (private) corpus repo. Populated from the
+   * `git-token` SSM secret — surfaced as the GIT_TOKEN env var by the KRY_SECRETS
+   * bootstrap. Undefined for a public/local corpus (e.g. a `file://` repo in tests).
+   */
+  readonly token?: string;
+}
 
 export interface AppConfig {
   /** HTTP listen port. Defaults to 8080, overridable via PORT. */
   readonly port: number;
   /** Git SHA baked in at build time via the COMMIT_HASH env var. */
   readonly commitHash: string;
+  /** Corpus repo + local checkout the read path is built from. */
+  readonly corpus: CorpusConfig;
 }
 
 /** Return the value of a required env var, throwing if it is missing or empty. */
@@ -39,5 +58,11 @@ export function loadConfig(): AppConfig {
   return {
     port,
     commitHash: optionalEnv("COMMIT_HASH", "unknown"),
+    corpus: {
+      repoUrl: optionalEnv("CORPUS_REPO_URL", "https://github.com/webbhalsa/kry-knowledge.git"),
+      dir: optionalEnv("CORPUS_DIR", path.join(os.tmpdir(), "kry-knowledge-corpus")),
+      // Empty/unset → undefined, so a public/local corpus clones without auth.
+      token: process.env["GIT_TOKEN"] || undefined,
+    },
   };
 }
