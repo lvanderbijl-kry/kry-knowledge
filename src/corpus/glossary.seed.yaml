@@ -1,0 +1,83 @@
+# Seed controlled vocabulary for the knowledge corpus.
+#
+# Two namespaces:
+#   concepts      — domain nouns ("what is a symptom id?", "how do patients link to users?")
+#   capabilities  — functional axes ("access control", "SMS", "search")
+#
+# Each entry has a canonical `slug` (the only value allowed in a record's
+# `concepts:` / `capabilities:` frontmatter) plus `aliases` that bridge messy
+# surface phrasing to that slug. Aliases are matched case-insensitively with
+# whitespace collapsed. Keep this list small and curated; grow it as the corpus
+# forces new distinctions (Phase 1 seeds it against two real corpora).
+
+concepts:
+  - slug: patient-user-link
+    label: Patient ↔ User link
+    description: How patients attach to user accounts, incl. the read-side 1:1 assumption and the M:N migration.
+    aliases:
+      - child m:n
+      - users_patients
+      - two parents one child
+      - patient modelling
+      - patient user relationship
+
+  - slug: self-patient
+    label: Self patient
+    description: The patient record representing the account holder themselves.
+    aliases:
+      - own patient
+      - primary patient
+
+  - slug: symptom-ids
+    label: Symptom identifiers
+    description: The identifier scheme used for symptoms across the clinical flow.
+    aliases:
+      - symptom identifiers
+      - symptom codes
+
+  - slug: patient-meeting-matching
+    label: Patient ↔ Meeting matching
+    description: How a patient is matched to a meeting/booking.
+    aliases:
+      - patient meeting matching
+      - patient↔meeting matching
+      - patient to meeting matching
+
+  - slug: care-facilities
+    label: Care facilities
+    description: Physical/virtual care units and how repos reference them.
+    aliases:
+      - clinics
+      - care units
+
+capabilities:
+  - slug: access-control
+    label: Access control
+    description: Authentication, authorization and IDOR-safe resource ownership checks.
+    aliases:
+      - authz
+      - authorization
+      - access control
+      - permissions
+
+  - slug: sms
+    label: SMS
+    description: Sending text messages to patients/users.
+    aliases:
+      - text messaging
+      - text messages
+      - text message
+
+  - slug: booking
+    label: Booking
+    description: Creating and managing appointments/meetings.
+    aliases:
+      - appointments
+      - scheduling
+
+  - slug: search
+    label: Search
+    description: Corpus/knowledge retrieval surfaces.
+    aliases:
+      - retrieval
+      - full text search
