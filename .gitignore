@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.log
+
+# IDE / tooling
+.serena/
+.idea/
+.vscode/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
