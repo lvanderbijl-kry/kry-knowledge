@@ -12,3 +12,5 @@ coverage/
 .terraform/
 *.tfstate
 *.tfstate.backup
+.terraform.lock.hcl
+terraform/bin/

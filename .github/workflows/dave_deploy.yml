@@ -1,0 +1,12 @@
+name: Deploy
+
+on:
+  deployment
+jobs:
+  deploy:
+    name: Deploy
+    uses: webbhalsa/dave-reusable-workflows/.github/workflows/dave_deploy.yml@main
+    with:
+      skipHealthCheck: true # Since the service hides behind OIDC, health check will always fail. So we skip it.
+    secrets:
+      daveApiKey: ${{ secrets.DAVE_API_KEY }}
