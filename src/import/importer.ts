@@ -140,6 +140,18 @@ export function importRecords(opts: ImportOptions = {}): ImportResult {
     const files = listMarkdown(corpus.dir);
     stats.push({ corpus: corpus.name, files: files.length });
 
+    // Flag curated entries whose source file is gone (stale curation after a
+    // rename/delete) — the inverse of the "no curated metadata" warning below.
+    const onDisk = new Set(files);
+    for (const curated of Object.keys(corpus.docs)) {
+      if (!onDisk.has(curated)) {
+        warnings.push({
+          source: `${corpus.name}/${curated}`,
+          message: "curated metadata for a file that no longer exists on disk",
+        });
+      }
+    }
+
     for (const relPath of files) {
       const source = `${corpus.name}/${relPath}`;
       const meta = corpus.docs[relPath];

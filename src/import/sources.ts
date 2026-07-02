@@ -51,7 +51,9 @@ const HOME = os.homedir();
 
 const CHILDREN_RESEARCH: SourceCorpus = {
   name: "children-research",
-  dir: path.join(HOME, "kry/code/kry-user/docs/children-research"),
+  // Defaults assume the standard `~/kry/code` checkout layout; override with the
+  // `KB_CHILDREN_RESEARCH_DIR` env var (or `--children-research <dir>`) elsewhere.
+  dir: process.env["KB_CHILDREN_RESEARCH_DIR"] ?? path.join(HOME, "kry/code/kry-user/docs/children-research"),
   defaultRepo: "kry-user",
   docs: {
     "README.md": {
@@ -207,7 +209,9 @@ const CHILDREN_RESEARCH: SourceCorpus = {
 
 const TEST_DATA_GENERATOR: SourceCorpus = {
   name: "kry-test-data-generator/knowledge",
-  dir: path.join(HOME, "kry/code/kry-test-data-generator/knowledge"),
+  // Defaults assume the standard `~/kry/code` checkout layout; override with the
+  // `KB_TDG_DIR` env var (or `--tdg <dir>`) elsewhere.
+  dir: process.env["KB_TDG_DIR"] ?? path.join(HOME, "kry/code/kry-test-data-generator/knowledge"),
   defaultRepo: "kry-test-data-generator",
   docs: {
     "README.md": {

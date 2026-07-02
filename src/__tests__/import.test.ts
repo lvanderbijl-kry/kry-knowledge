@@ -90,6 +90,20 @@ describe("importRecords", () => {
     expect(booking.record.frontmatter.repos).toEqual(["kry-user"]);
   });
 
+  it("warns about curated metadata for a file that no longer exists on disk", () => {
+    const corpus = fixtureCorpus();
+    (corpus.docs as Record<string, unknown>)["services/renamed-away.md"] = {
+      concepts: ["patient-user-link"],
+    };
+    const { imported, warnings } = importRecords({ corpora: [corpus], vocabulary: vocab });
+    // The two real files still import; the stale curation entry is flagged, not imported.
+    expect(imported.map((r) => r.source)).toEqual(["fixture/data-model.md", "fixture/services/booking.md"]);
+    expect(warnings).toContainEqual({
+      source: "fixture/services/renamed-away.md",
+      message: "curated metadata for a file that no longer exists on disk",
+    });
+  });
+
   it("rejects a curated tag that is not in the vocabulary", () => {
     const corpus = fixtureCorpus();
     (corpus.docs as Record<string, unknown>)["data-model.md"] = { concepts: ["not-a-slug"] };

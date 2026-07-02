@@ -30,8 +30,8 @@ and writes a go/no-go report.
 
 Options:
   --report <path>            report output path, or '-' for stdout (default: ${DEFAULT_REPORT})
-  --children-research <dir>  override the children-research source dir
-  --tdg <dir>                override the kry-test-data-generator/knowledge source dir
+  --children-research <dir>  override the children-research source dir ($KB_CHILDREN_RESEARCH_DIR)
+  --tdg <dir>                override the kry-test-data-generator/knowledge source dir ($KB_TDG_DIR)
   --strict                   exit non-zero if any question fails
 `;
 

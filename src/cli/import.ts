@@ -22,8 +22,8 @@ verifies the SQLite index builds.
 
 Options:
   --out <dir>                target corpus root (default: $KB_CORPUS or ./corpus)
-  --children-research <dir>  override the children-research source dir
-  --tdg <dir>                override the kry-test-data-generator/knowledge source dir
+  --children-research <dir>  override the children-research source dir ($KB_CHILDREN_RESEARCH_DIR)
+  --tdg <dir>                override the kry-test-data-generator/knowledge source dir ($KB_TDG_DIR)
 `;
 
 export interface ImportIO {
@@ -101,8 +101,8 @@ export function runImport(argv: readonly string[], io: ImportIO): number {
   io.out(`Imported ${records.length} records → ${parsed.outDir}`);
   for (const s of result.stats) io.out(`  ${s.corpus}: ${s.files} files`);
   if (result.warnings.length > 0) {
-    io.out(`  ${result.warnings.length} file(s) imported with default metadata:`);
-    for (const w of result.warnings) io.out(`    - ${w.source}`);
+    io.out(`  ${result.warnings.length} warning(s):`);
+    for (const w of result.warnings) io.out(`    - ${w.source}: ${w.message}`);
   }
 
   // Verify the SQLite index builds over the freshly-imported corpus.
