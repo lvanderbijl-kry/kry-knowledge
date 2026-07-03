@@ -1,6 +1,6 @@
 // Boot integration test (docs/PLAN.md Phase 2 acceptance): stand up a local temp
 // git repo as the corpus, then exercise the real boot path — clone it with
-// GitCorpus and build the SQLite index — and assert the index reflects the
+// GitCorpus and build the resident ReadModel — and assert it reflects the
 // expected record count. Uses a `file://` remote so the clone is a genuine git
 // clone (no auth, no network).
 
@@ -9,13 +9,13 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { bootCorpusIndex, newIndexState } from "../index.js";
+import { bootReadModel, newIndexState } from "../index.js";
 import { GitCorpus } from "../corpus/GitCorpus.js";
 import { RecordStore } from "../corpus/RecordStore.js";
-import { search } from "../search/query.js";
 import type { CorpusConfig } from "../config/app.js";
 
 const RECORD_COUNT = 3;
+const AS_OF = "2026-07-03";
 
 let tmpRoot: string;
 let remoteDir: string;
@@ -62,21 +62,21 @@ afterAll(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-describe("bootCorpusIndex", () => {
-  it("clones the corpus and builds an index with the expected record count", async () => {
+describe("bootReadModel", () => {
+  it("clones the corpus and builds a read model with the expected record count", async () => {
     const corpus: CorpusConfig = { repoUrl: remoteUrl, dir: path.join(tmpRoot, "checkout-1") };
     const state = newIndexState();
 
-    const index = await bootCorpusIndex(corpus, state);
+    const model = await bootReadModel(corpus, state, { asOf: AS_OF });
     try {
       expect(state.ready).toBe(true);
       expect(state.recordCount).toBe(RECORD_COUNT);
 
-      // The index is queryable and covers every seeded record.
-      const result = search(index, "");
+      // The model is queryable and covers every seeded record.
+      const result = model.search("");
       expect(result.total).toBe(RECORD_COUNT);
     } finally {
-      index.close();
+      model.close();
     }
   });
 
@@ -95,17 +95,17 @@ describe("bootCorpusIndex", () => {
     const corpus: CorpusConfig = { repoUrl: remoteUrl, dir };
 
     const first = newIndexState();
-    (await bootCorpusIndex(corpus, first)).close();
+    (await bootReadModel(corpus, first, { asOf: AS_OF })).close();
     expect(first.recordCount).toBe(RECORD_COUNT);
 
     // Second boot over the same dir must pull-refresh rather than clone-fail.
     const second = newIndexState();
-    const index = await bootCorpusIndex(corpus, second);
+    const model = await bootReadModel(corpus, second, { asOf: AS_OF });
     try {
       expect(second.ready).toBe(true);
       expect(second.recordCount).toBe(RECORD_COUNT);
     } finally {
-      index.close();
+      model.close();
     }
   });
 });

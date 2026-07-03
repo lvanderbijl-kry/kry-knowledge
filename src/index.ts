@@ -4,13 +4,20 @@ import { loadConfig, type AppConfig, type CorpusConfig } from "./config/app.js";
 import { loadKrySecrets } from "./secrets.js";
 import { GitCorpus } from "./corpus/GitCorpus.js";
 import { RecordStore } from "./corpus/RecordStore.js";
-import { SqliteIndex } from "./search/SqliteIndex.js";
+import { ReadModel, type ReadModelOptions } from "./read/ReadModel.js";
+import { isAuthorized } from "./http/auth.js";
+import { dispatchBody, PARSE_ERROR } from "./mcp/server.js";
+import type { RecordKind } from "./corpus/schema.js";
+import type { SearchOptions } from "./search/query.js";
 
 // The ALB registers this service under a path prefix and forwards the full
 // path. We strip it here so routes can be written as /, /_health, /mcp, … and
 // the same handler serves both prefixed (ALB) and bare (direct container /
 // health-check) requests.
 const SERVICE_BASE = "/api/knowledge-service";
+
+/** Rejection from {@link readBody} when the body exceeds the configured cap → HTTP 413. */
+class PayloadTooLargeError extends Error {}
 
 /** Strip the ALB service-base prefix from an incoming path. */
 export function normalisePath(raw: string): string {
@@ -38,6 +45,17 @@ export function newIndexState(): IndexState {
   return { ready: false, recordCount: 0 };
 }
 
+/**
+ * Mutable holder for the resident {@link ReadModel} the read API serves through.
+ * The handler is created before the corpus clone finishes, so it reads `model`
+ * lazily: `undefined` until boot completes (the read routes answer 503 meanwhile),
+ * then the built model. Sharing one holder lets boot swap the model in without
+ * rebuilding the handler.
+ */
+export interface ReadModelHolder {
+  model?: ReadModel;
+}
+
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -47,10 +65,233 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
   res.end(body);
 }
 
-/** Build the request handler bound to the given config and index state. */
+/** 401 for a missing/invalid bearer token on a machine-facing route. */
+function sendUnauthorized(res: http.ServerResponse): void {
+  res.setHeader("WWW-Authenticate", "Bearer");
+  sendJson(res, 401, { error: "unauthorized" });
+}
+
+/** Read the whole request body as a UTF-8 string, rejecting once it exceeds `maxBytes`. */
+function readBody(req: http.IncomingMessage, maxBytes: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        // Stop consuming, but leave the socket alive so the caller can still
+        // write a 413 response — destroying the request here would tear the
+        // connection down before the reply reached the client.
+        req.pause();
+        reject(new PayloadTooLargeError("payload too large"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+/** Collapse a repeatable / comma-separated query param into a trimmed value list. */
+function multiParam(url: URL, key: string): string[] | undefined {
+  const values = url.searchParams
+    .getAll(key)
+    .flatMap((v) => v.split(","))
+    .map((v) => v.trim())
+    .filter((v) => v.length > 0);
+  return values.length > 0 ? values : undefined;
+}
+
+/** Build {@link SearchOptions} from a REST `/api/search` query string. */
+function restSearchOptions(url: URL): SearchOptions {
+  const options: {
+    repos?: string[];
+    concepts?: string[];
+    capabilities?: string[];
+    kind?: RecordKind[];
+    trust?: string[];
+    limit?: number;
+    includeSuperseded?: boolean;
+  } = {};
+
+  const repos = multiParam(url, "repos");
+  if (repos) options.repos = repos;
+  const concepts = multiParam(url, "concepts");
+  if (concepts) options.concepts = concepts;
+  const capabilities = multiParam(url, "capabilities");
+  if (capabilities) options.capabilities = capabilities;
+  const kind = multiParam(url, "kind");
+  if (kind) options.kind = kind as RecordKind[];
+  const trust = multiParam(url, "trust");
+  if (trust) options.trust = trust;
+
+  const limit = url.searchParams.get("limit");
+  if (limit !== null) {
+    const n = Number(limit);
+    if (Number.isFinite(n) && n >= 1) options.limit = Math.trunc(n);
+  }
+  const includeSuperseded = url.searchParams.get("includeSuperseded");
+  if (includeSuperseded !== null) {
+    options.includeSuperseded = includeSuperseded === "true" || includeSuperseded === "1";
+  }
+  return options;
+}
+
+/**
+ * The MCP streamable-HTTP endpoint. A POST carries one JSON-RPC message (or a
+ * legacy batch array); we answer with a single `application/json` response — no
+ * SSE, no server-initiated stream (GET is declined at the router). Bearer-authed
+ * (§6): unauthenticated callers get 401 before the body is read.
+ */
+async function handleMcp(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  config: AppConfig,
+  model: ReadModel | undefined,
+): Promise<void> {
+  const method = req.method ?? "GET";
+  // Server→client streaming (GET/SSE) is out of scope for this synchronous tool
+  // surface — decline it rather than open a stream we never write to.
+  if (method !== "POST") {
+    res.setHeader("Allow", "POST");
+    sendJson(res, 405, { error: "method_not_allowed" });
+    return;
+  }
+  if (!isAuthorized(req.headers.authorization, config.mcpBearerToken)) {
+    sendUnauthorized(res);
+    return;
+  }
+  if (!model) {
+    sendJson(res, 503, { error: "starting" });
+    return;
+  }
+
+  let raw: string;
+  try {
+    raw = await readBody(req, config.maxBodyBytes);
+  } catch (err) {
+    // An oversized body is a client error, not an internal one — 413, and don't
+    // let it bubble to the generic 500 catch in the request handler.
+    if (err instanceof PayloadTooLargeError) {
+      // Close the connection with the 413: we stopped reading mid-body, so
+      // keeping it alive would leave unconsumed bytes for the next request.
+      const body = JSON.stringify({ error: "payload_too_large" });
+      res.writeHead(413, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(body),
+        Connection: "close",
+      });
+      res.end(body);
+      return;
+    }
+    throw err;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // A malformed body has no id to correlate against, so reply with the
+    // JSON-RPC parse error under a null id (per spec) at HTTP 400.
+    sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: PARSE_ERROR, message: "parse error" } });
+    return;
+  }
+
+  const isBatch = Array.isArray(parsed);
+  const responses = dispatchBody(model, parsed);
+  // An all-notification body produces no responses → 202 Accepted, no body.
+  if (responses.length === 0) {
+    res.writeHead(202);
+    res.end();
+    return;
+  }
+  sendJson(res, 200, isBatch ? responses : responses[0]);
+}
+
+/**
+ * The REST mirror of the MCP tools under `/api/*` (§5): `search`, `get`, and the
+ * three reverse lookups. Same bearer auth and same {@link ReadModel}, so the two
+ * transports return identical slices/pages.
+ */
+function handleApi(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  config: AppConfig,
+  model: ReadModel | undefined,
+  path: string,
+  url: URL,
+): void {
+  if (!isAuthorized(req.headers.authorization, config.mcpBearerToken)) {
+    sendUnauthorized(res);
+    return;
+  }
+  if ((req.method ?? "GET") !== "GET") {
+    res.setHeader("Allow", "GET");
+    sendJson(res, 405, { error: "method_not_allowed" });
+    return;
+  }
+  if (!model) {
+    sendJson(res, 503, { error: "starting" });
+    return;
+  }
+
+  const params = url.searchParams;
+  switch (path) {
+    case "/api/search":
+      sendJson(res, 200, model.search(params.get("q") ?? params.get("query") ?? "", restSearchOptions(url)));
+      return;
+    case "/api/get": {
+      const id = params.get("id") ?? undefined;
+      const ref = params.get("path") ?? undefined;
+      if ((id === undefined) === (ref === undefined)) {
+        sendJson(res, 400, { error: "supply exactly one of 'id' or 'path'" });
+        return;
+      }
+      const result = model.get((id ?? ref)!);
+      if (!result) {
+        sendJson(res, 404, { error: "not_found" });
+        return;
+      }
+      sendJson(res, 200, result);
+      return;
+    }
+    case "/api/by-repo": {
+      const repo = params.get("repo");
+      if (!repo) {
+        sendJson(res, 400, { error: "'repo' is required" });
+        return;
+      }
+      sendJson(res, 200, model.byRepo(repo));
+      return;
+    }
+    case "/api/by-concept": {
+      const slug = params.get("slug");
+      if (!slug) {
+        sendJson(res, 400, { error: "'slug' is required" });
+        return;
+      }
+      sendJson(res, 200, model.byConcept(slug));
+      return;
+    }
+    case "/api/by-capability": {
+      const slug = params.get("slug");
+      if (!slug) {
+        sendJson(res, 400, { error: "'slug' is required" });
+        return;
+      }
+      sendJson(res, 200, model.byCapability(slug));
+      return;
+    }
+    default:
+      sendJson(res, 404, { error: "not_found" });
+  }
+}
+
+/** Build the request handler bound to the given config, index state and read model. */
 export function createRequestHandler(
   config: AppConfig,
   indexState: IndexState,
+  models: ReadModelHolder = {},
 ): http.RequestListener {
   return (req, res) => {
     const method = req.method ?? "GET";
@@ -58,13 +299,14 @@ export function createRequestHandler(
     // A malformed request target (e.g. bad percent-encoding, invalid host in a
     // protocol-relative target) makes new URL() throw. An uncaught throw in the
     // request listener would crash the process, so reject with 400 instead.
-    let path: string;
+    let url: URL;
     try {
-      path = normalisePath(new URL(rawUrl, "http://localhost").pathname);
+      url = new URL(rawUrl, "http://localhost");
     } catch {
       sendJson(res, 400, { error: "bad_request" });
       return;
     }
+    const path = normalisePath(url.pathname);
 
     // Health check. The ALB target-group health check hits
     // /api/knowledge-service/_health, which normalises to /_health; /health and
@@ -84,13 +326,32 @@ export function createRequestHandler(
       return;
     }
 
+    // Read API — both routes are bearer-authed (§6). Failures inside the async
+    // path are caught so a bad request can never crash the process or hang the
+    // socket without a response.
+    if (path === "/mcp") {
+      handleMcp(req, res, config, models.model).catch((err) => {
+        console.error("[knowledge-service] /mcp handler error:", err);
+        if (!res.headersSent) sendJson(res, 500, { error: "internal" });
+      });
+      return;
+    }
+    if (path === "/api" || path.startsWith("/api/")) {
+      handleApi(req, res, config, models.model, path, url);
+      return;
+    }
+
     sendJson(res, 404, { error: "not_found" });
   };
 }
 
 /** Create (but do not start) the HTTP server. */
-export function createServer(config: AppConfig, indexState: IndexState): http.Server {
-  return http.createServer(createRequestHandler(config, indexState));
+export function createServer(
+  config: AppConfig,
+  indexState: IndexState,
+  models: ReadModelHolder = {},
+): http.Server {
+  return http.createServer(createRequestHandler(config, indexState, models));
 }
 
 /** Injectable seam so the boot build is testable without shelling out to git. */
@@ -98,43 +359,55 @@ export interface BootDeps {
   readonly corpus?: GitCorpus;
 }
 
+/** Reference "today" (ISO `YYYY-MM-DD`) fixed at boot so resident staleness is stable. */
+export function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 /**
- * Clone the corpus and build the in-container SQLite index from its records, then
- * flip `indexState` to ready with the record count. Returns the built index (held
- * resident for the read path). Throws on clone/parse failure — the caller records
- * the error on `indexState` so `/_health` can surface it.
+ * Clone the corpus and build the resident {@link ReadModel} from its records
+ * (the FTS index + compiled tier + servable artifacts), then flip `indexState`
+ * to ready with the record count. Returns the model, held resident for the read
+ * path. Throws on clone/parse failure — the caller records the error on
+ * `indexState` so `/_health` can surface it.
  */
-export async function bootCorpusIndex(
+export async function bootReadModel(
   corpusConfig: CorpusConfig,
   indexState: IndexState,
+  options: ReadModelOptions,
   deps: BootDeps = {},
-): Promise<SqliteIndex> {
+): Promise<ReadModel> {
   const corpus = deps.corpus ?? new GitCorpus(corpusConfig);
   const localPath = await corpus.clone();
 
   const store = new RecordStore(localPath);
   const records = store.list();
-  const index = SqliteIndex.build(records);
+  const model = ReadModel.build(records, options);
 
-  indexState.recordCount = records.length;
+  indexState.recordCount = model.recordCount;
   indexState.ready = true;
-  return index;
+  return model;
 }
 
-// The resident corpus index, populated once the boot build completes. The read
-// path (search/get endpoints, a later phase) reads through this.
-let corpusIndex: SqliteIndex | undefined;
-
 async function main(): Promise<void> {
-  // Resolve SSM-backed secrets (e.g. the corpus git-token) into process.env
-  // before loadConfig() reads them.
+  // Resolve SSM-backed secrets (e.g. the corpus git-token, MCP bearer token)
+  // into process.env before loadConfig() reads them.
   await loadKrySecrets();
   const config = loadConfig();
+
+  if (!config.mcpBearerToken) {
+    // Fail-closed is enforced in the auth check, but warn loudly: without a token
+    // the read API is reachable by no one, which is almost certainly misconfig.
+    console.warn(
+      "[knowledge-service] MCP_BEARER_TOKEN is unset — /mcp and /api/* will reject every request",
+    );
+  }
 
   // Start serving immediately so the ALB health check is reachable during the
   // clone + index build (covered by the target group's health-check grace period).
   const indexState = newIndexState();
-  const server = createServer(config, indexState);
+  const models: ReadModelHolder = {};
+  const server = createServer(config, indexState, models);
   server.listen(config.port, () => {
     console.log(
       `[knowledge-service] listening on :${config.port} (commit ${config.commitHash})`,
@@ -143,9 +416,7 @@ async function main(): Promise<void> {
 
   try {
     console.log(`[knowledge-service] cloning corpus ${config.corpus.repoUrl}`);
-    // Held in-container for the read path (search/get endpoints, wired in a later
-    // phase); for now the boot build backs the /_health record count.
-    corpusIndex = await bootCorpusIndex(config.corpus, indexState);
+    models.model = await bootReadModel(config.corpus, indexState, { asOf: todayIso() });
     console.log(
       `[knowledge-service] corpus index ready: ${indexState.recordCount} records`,
     );
