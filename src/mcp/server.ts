@@ -20,7 +20,7 @@ import { RECORD_KINDS, type RecordKind } from "../corpus/schema.js";
 import type { SearchOptions } from "../search/query.js";
 import type { ReadModel } from "../read/ReadModel.js";
 
-/** Protocol version we implement. Echoed to the client on initialize when it matches. */
+/** The single MCP protocol version we implement; advertised on initialize. */
 export const PROTOCOL_VERSION = "2025-06-18";
 
 const SERVER_INFO = { name: "knowledge-service", version: "0.1.0" } as const;
@@ -106,6 +106,9 @@ export const TOOL_DEFINITIONS = [
         id: { type: "string", description: "A record ULID." },
         path: { type: "string", description: "A corpus-relative path (record, compiled page, or artifact)." },
       },
+      // Exactly one of id / path — the schema mirrors the runtime check so clients
+      // can pre-validate the call.
+      oneOf: [{ required: ["id"] }, { required: ["path"] }],
     },
   },
   {
@@ -264,12 +267,12 @@ export function dispatch(model: ReadModel, message: unknown): JsonRpcResponse | 
 
   switch (request.method) {
     case "initialize": {
-      const params = (request.params ?? {}) as { protocolVersion?: unknown };
-      // Echo the client's version when it's a string; otherwise offer ours.
-      const protocolVersion =
-        typeof params.protocolVersion === "string" ? params.protocolVersion : PROTOCOL_VERSION;
+      // We implement exactly one protocol version, so we always advertise it.
+      // Per the MCP spec, when the client requests a version we don't support we
+      // must respond with a version we do — echoing an unsupported version back
+      // would mislead the client about what the server actually speaks.
       return success(id, {
-        protocolVersion,
+        protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
       });

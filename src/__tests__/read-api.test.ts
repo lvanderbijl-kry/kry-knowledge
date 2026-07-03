@@ -18,6 +18,7 @@ const config: AppConfig = {
   commitHash: "test-sha",
   corpus: { repoUrl: "file:///unused", dir: "/tmp/unused" },
   mcpBearerToken: TOKEN,
+  maxBodyBytes: 1024 * 1024,
 };
 
 interface Server {
@@ -25,8 +26,8 @@ interface Server {
   close: () => Promise<void>;
 }
 
-function start(state: IndexState, models: ReadModelHolder): Promise<Server> {
-  const server = createServer(config, state, models);
+function start(state: IndexState, models: ReadModelHolder, cfg: AppConfig = config): Promise<Server> {
+  const server = createServer(cfg, state, models);
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const addr = server.address() as AddressInfo;
@@ -108,6 +109,23 @@ describe("/mcp — protocol", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: { code: number } };
     expect(body.error.code).toBe(-32700);
+  });
+
+  it("rejects an oversized body with 413", async () => {
+    // Stand up a server with a tiny body cap so we needn't stream a real MiB.
+    const state: IndexState = { ready: true, recordCount: FIXTURE_RECORDS.length };
+    const models: ReadModelHolder = { model: ReadModel.build(FIXTURE_RECORDS, { asOf: AS_OF }) };
+    const tiny = await start(state, models, { ...config, maxBodyBytes: 16 });
+    try {
+      const res = await fetch(`${tiny.baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeader },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { padding: "x".repeat(64) } }),
+      });
+      expect(res.status).toBe(413);
+    } finally {
+      await tiny.close();
+    }
   });
 
   it("accepts an all-notification body with 202 and no content", async () => {

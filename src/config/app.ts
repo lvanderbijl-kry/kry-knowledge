@@ -38,7 +38,16 @@ export interface AppConfig {
    * matches nothing), so the read API is never exposed unauthenticated by accident.
    */
   readonly mcpBearerToken?: string;
+  /**
+   * Cap (bytes) on a machine-facing request body — tool calls are tiny, so
+   * anything larger is treated as abuse and rejected 413. Defaults to
+   * {@link DEFAULT_MAX_BODY_BYTES} (1 MiB), overridable via MAX_BODY_BYTES.
+   */
+  readonly maxBodyBytes: number;
 }
+
+/** Default cap on a machine-facing request body (1 MiB). */
+export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
 
 /** Return the value of a required env var, throwing if it is missing or empty. */
 export function requireEnv(name: string): string {
@@ -63,6 +72,12 @@ export function loadConfig(): AppConfig {
     throw new Error(`Invalid PORT: ${rawPort}`);
   }
 
+  const rawMaxBody = process.env["MAX_BODY_BYTES"];
+  const maxBodyBytes = rawMaxBody ? Number(rawMaxBody) : DEFAULT_MAX_BODY_BYTES;
+  if (!Number.isInteger(maxBodyBytes) || maxBodyBytes <= 0) {
+    throw new Error(`Invalid MAX_BODY_BYTES: ${rawMaxBody}`);
+  }
+
   return {
     port,
     commitHash: optionalEnv("COMMIT_HASH", "unknown"),
@@ -74,5 +89,6 @@ export function loadConfig(): AppConfig {
     },
     // Empty/unset → undefined; the auth check treats that as "fail closed".
     mcpBearerToken: process.env["MCP_BEARER_TOKEN"] || undefined,
+    maxBodyBytes,
   };
 }

@@ -15,8 +15,13 @@
 
 import { timingSafeEqual } from "node:crypto";
 
-/** The `Bearer <token>` form, capturing the token. Case-insensitive scheme, one space. */
-const BEARER_RE = /^Bearer\s+(.+)$/i;
+/**
+ * The `Bearer <token>` form, capturing the token. Case-insensitive scheme; the
+ * token is a single run of non-whitespace (`\S+`), so a header with embedded or
+ * trailing spaces is rejected rather than silently captured — bearer tokens
+ * never contain whitespace.
+ */
+const BEARER_RE = /^Bearer\s+(\S+)$/i;
 
 /**
  * Is the request authorized? Extracts the token from an `Authorization: Bearer …`

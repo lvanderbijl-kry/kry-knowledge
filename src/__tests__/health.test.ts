@@ -8,6 +8,7 @@ const config: AppConfig = {
   port: 0,
   commitHash: "test-sha",
   corpus: { repoUrl: "file:///unused", dir: "/tmp/unused" },
+  maxBodyBytes: 1024 * 1024,
 };
 
 /** Start a server bound to the given index state; returns base URL + closer. */

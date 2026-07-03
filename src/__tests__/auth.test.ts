@@ -30,4 +30,11 @@ describe("isAuthorized", () => {
     expect(isAuthorized("Bearer wrong", TOKEN)).toBe(false);
     expect(isAuthorized(`Bearer ${TOKEN}x`, TOKEN)).toBe(false);
   });
+
+  it("rejects a token with embedded or trailing whitespace", () => {
+    // The token is a single non-whitespace run; a space means the header isn't a
+    // well-formed `Bearer <token>` and must not be treated as the secret.
+    expect(isAuthorized(`Bearer ${TOKEN} extra`, TOKEN)).toBe(false);
+    expect(isAuthorized(`Bearer ${TOKEN} `, TOKEN)).toBe(false);
+  });
 });

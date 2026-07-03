@@ -16,8 +16,8 @@ import type { SearchOptions } from "./search/query.js";
 // health-check) requests.
 const SERVICE_BASE = "/api/knowledge-service";
 
-/** Cap on a `/mcp` POST body (1 MiB) — tool calls are tiny; anything larger is abuse. */
-const MAX_BODY_BYTES = 1024 * 1024;
+/** Rejection from {@link readBody} when the body exceeds the configured cap → HTTP 413. */
+class PayloadTooLargeError extends Error {}
 
 /** Strip the ALB service-base prefix from an incoming path. */
 export function normalisePath(raw: string): string {
@@ -71,16 +71,19 @@ function sendUnauthorized(res: http.ServerResponse): void {
   sendJson(res, 401, { error: "unauthorized" });
 }
 
-/** Read the whole request body as a UTF-8 string, rejecting once it exceeds the cap. */
-function readBody(req: http.IncomingMessage): Promise<string> {
+/** Read the whole request body as a UTF-8 string, rejecting once it exceeds `maxBytes`. */
+function readBody(req: http.IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        reject(new Error("payload too large"));
-        req.destroy();
+      if (size > maxBytes) {
+        // Stop consuming, but leave the socket alive so the caller can still
+        // write a 413 response — destroying the request here would tear the
+        // connection down before the reply reached the client.
+        req.pause();
+        reject(new PayloadTooLargeError("payload too large"));
         return;
       }
       chunks.push(chunk);
@@ -164,7 +167,26 @@ async function handleMcp(
     return;
   }
 
-  const raw = await readBody(req);
+  let raw: string;
+  try {
+    raw = await readBody(req, config.maxBodyBytes);
+  } catch (err) {
+    // An oversized body is a client error, not an internal one — 413, and don't
+    // let it bubble to the generic 500 catch in the request handler.
+    if (err instanceof PayloadTooLargeError) {
+      // Close the connection with the 413: we stopped reading mid-body, so
+      // keeping it alive would leave unconsumed bytes for the next request.
+      const body = JSON.stringify({ error: "payload_too_large" });
+      res.writeHead(413, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(body),
+        Connection: "close",
+      });
+      res.end(body);
+      return;
+    }
+    throw err;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
