@@ -5,7 +5,8 @@ coverage/
 
 # Imported corpus (default `npm run import` output). The corpus is source-of-truth
 # in the dedicated repo webbhalsa/kry-knowledge, not here — never commit it.
-corpus/
+# Anchored to the repo root so it never sweeps up source dirs like src/corpus/.
+/corpus/
 
 # IDE / tooling
 .serena/
