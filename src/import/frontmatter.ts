@@ -5,7 +5,7 @@
 // are hand-written notes: a leading `# Heading` and a lead paragraph (often a
 // blockquote). The importer retrofits frontmatter onto them; these helpers do the
 // mechanical extraction so `sources.ts` only has to carry the *curated* bits
-// (tier, controlled-vocab tags, aliases) rather than re-typing every title.
+// (kind, controlled-vocab tags, aliases) rather than re-typing every title.
 
 /** Longest summary we keep — enough to triage a doc, short enough for a manifest line. */
 const MAX_SUMMARY = 280;

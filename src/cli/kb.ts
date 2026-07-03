@@ -4,7 +4,7 @@
 // under a corpus directory, build the SQLite FTS index in memory, run a search,
 // and print the tier-1 slice (pointers + summaries + matching index entries).
 //
-//   npm run kb -- search "how does a patient book" --repo kry-user --tier 2
+//   npm run kb -- search "how does a patient book" --repo kry-user --kind synthesis
 //   npm run kb -- search "" --capability access-control --json
 //
 // The corpus directory defaults to $KB_CORPUS or ./corpus; override with
@@ -15,6 +15,7 @@ import { pathToFileURL } from "node:url";
 import { RecordStore } from "../corpus/RecordStore.js";
 import { SqliteIndex } from "../search/SqliteIndex.js";
 import { search, type SearchOptions, type SearchResult } from "../search/query.js";
+import { RECORD_KINDS, type RecordKind } from "../corpus/schema.js";
 
 const USAGE = `Usage: kb search "<query>" [options]
 
@@ -22,9 +23,10 @@ Options:
   --repo <name>          filter by repo        (repeatable / comma-separated)
   --concept <slug>       filter by concept     (repeatable / comma-separated)
   --capability <slug>    filter by capability  (repeatable / comma-separated)
-  --tier <1|2|3>         filter by tier        (repeatable / comma-separated)
+  --kind <synthesis|evidence>   filter by record kind (repeatable / comma-separated)
   --trust <proposed|canonical>  filter by trust status
   --limit <n>            max pointers to print (default 20)
+  --include-superseded   also show records that a newer record supersedes
   --corpus <dir>         corpus root (default: $KB_CORPUS or ./corpus)
   --json                 print the raw tier-1 slice as JSON
 `;
@@ -65,9 +67,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const repos: string[] = [];
   const concepts: string[] = [];
   const capabilities: string[] = [];
-  const tiers: number[] = [];
+  const kinds: RecordKind[] = [];
   const trusts: string[] = [];
   let limit: number | undefined;
+  let includeSuperseded = false;
   let corpus = process.env["KB_CORPUS"] ?? "./corpus";
   let json = false;
   const positional: string[] = [];
@@ -89,15 +92,15 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       case "--capability":
         capabilities.push(...splitValues(takeValue(arg, rest[++i])));
         break;
-      case "--tier":
+      case "--kind":
         for (const raw of splitValues(takeValue(arg, rest[++i]))) {
-          const tier = Number(raw);
-          // The record schema only permits tiers 1/2/3; reject anything else up
-          // front so a typo fails clearly instead of silently matching nothing.
-          if (!Number.isInteger(tier) || tier < 1 || tier > 3) {
-            throw new ArgError(`--tier expects 1, 2 or 3, got ${raw}`);
+          // The record schema only permits synthesis|evidence; normalise case and
+          // reject anything else so a typo fails clearly instead of matching nothing.
+          const kind = raw.toLowerCase();
+          if (!(RECORD_KINDS as readonly string[]).includes(kind)) {
+            throw new ArgError(`--kind expects 'synthesis' or 'evidence', got ${raw}`);
           }
-          tiers.push(tier);
+          kinds.push(kind as RecordKind);
         }
         break;
       case "--trust":
@@ -119,6 +122,9 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         }
         break;
       }
+      case "--include-superseded":
+        includeSuperseded = true;
+        break;
       case "--corpus":
         corpus = takeValue(arg, rest[++i]);
         break;
@@ -135,16 +141,18 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     repos?: string[];
     concepts?: string[];
     capabilities?: string[];
-    tier?: number[];
+    kind?: RecordKind[];
     trust?: string[];
     limit?: number;
+    includeSuperseded?: boolean;
   } = {};
   if (repos.length) options.repos = repos;
   if (concepts.length) options.concepts = concepts;
   if (capabilities.length) options.capabilities = capabilities;
-  if (tiers.length) options.tier = tiers;
+  if (kinds.length) options.kind = kinds;
   if (trusts.length) options.trust = trusts;
   if (limit !== undefined) options.limit = limit;
+  if (includeSuperseded) options.includeSuperseded = true;
 
   return { command, query: positional.join(" "), options, corpus, json };
 }
@@ -167,7 +175,12 @@ export function formatResult(result: SearchResult): string {
     // bm25 is negative (more negative = more relevant); normalise a rounded -0.00.
     const score = p.score === null ? null : p.score.toFixed(2).replace(/^-0\.00$/, "0.00");
     const rank = score === null ? "" : `  ·  bm25 ${score}`;
-    lines.push(`• ${p.title}  [tier ${p.tier} · ${p.trust}]${rank}`);
+    // `supersedes` is non-null on any record that replaced an older one — this
+    // includes the live head of a chain shown in default search, not only
+    // superseded records surfaced under --include-superseded. Mark it either way
+    // so the lineage reads clearly.
+    const supersedesTag = p.supersedes ? "  ·  supersedes " + p.supersedes : "";
+    lines.push(`• ${p.title}  [${p.kind} · ${p.trust}]${rank}${supersedesTag}`);
     lines.push(`    ${p.summary}`);
     lines.push(`    ${p.id}  —  ${p.path}`);
     const tags = [
@@ -176,6 +189,8 @@ export function formatResult(result: SearchResult): string {
       p.capabilities.length ? `capabilities: ${p.capabilities.join(", ")}` : "",
     ].filter(Boolean);
     if (tags.length) lines.push(`    ${tags.join("  |  ")}`);
+    // Co-located live claims — other results sharing a repo *and* a concept.
+    if (p.coLocated.length) lines.push(`    ↔ also claims here: ${p.coLocated.join(", ")}`);
     lines.push("");
   }
 

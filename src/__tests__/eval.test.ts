@@ -16,7 +16,7 @@ function rec(over: Partial<KnowledgeRecord["frontmatter"]> & { body: string }): 
       id,
       title: fm.title ?? "Untitled",
       summary: fm.summary ?? "s",
-      tier: fm.tier ?? 2,
+      kind: fm.kind ?? "synthesis",
       trust: fm.trust ?? "canonical",
       repos: fm.repos ?? [],
       concepts: fm.concepts ?? [],

@@ -17,8 +17,8 @@ describe("parseArgs", () => {
       "kry-user",
       "--repo",
       "kry-meeting,kry-test-data-generator",
-      "--tier",
-      "1,2",
+      "--kind",
+      "synthesis,evidence",
       "--trust",
       "canonical",
       "--limit",
@@ -29,27 +29,33 @@ describe("parseArgs", () => {
     ]);
     expect(parsed.query).toBe("how does a patient book");
     expect(parsed.options.repos).toEqual(["kry-user", "kry-meeting", "kry-test-data-generator"]);
-    expect(parsed.options.tier).toEqual([1, 2]);
+    expect(parsed.options.kind).toEqual(["synthesis", "evidence"]);
     expect(parsed.options.trust).toEqual(["canonical"]);
     expect(parsed.options.limit).toBe(5);
     expect(parsed.corpus).toBe("/tmp/corpus");
     expect(parsed.json).toBe(true);
   });
 
-  it("rejects an unknown command and a bad --tier", () => {
+  it("rejects an unknown command and a bad --kind", () => {
     expect(() => parseArgs(["frobnicate"])).toThrow();
-    expect(() => parseArgs(["search", "x", "--tier", "high"])).toThrow();
+    expect(() => parseArgs(["search", "x", "--kind", "map"])).toThrow();
     expect(() => parseArgs(["search", "x", "--limit"])).toThrow();
   });
 
-  it("rejects an out-of-range --tier and an unknown --trust", () => {
-    expect(() => parseArgs(["search", "x", "--tier", "0"])).toThrow();
-    expect(() => parseArgs(["search", "x", "--tier", "4"])).toThrow();
+  it("rejects an unknown --kind and an unknown --trust", () => {
+    expect(() => parseArgs(["search", "x", "--kind", "raw"])).toThrow();
+    expect(() => parseArgs(["search", "x", "--kind", "2"])).toThrow();
     expect(() => parseArgs(["search", "x", "--trust", "verified"])).toThrow();
   });
 
-  it("case-normalises a valid --trust value", () => {
+  it("case-normalises a valid --kind and --trust value", () => {
+    expect(parseArgs(["search", "x", "--kind", "Synthesis"]).options.kind).toEqual(["synthesis"]);
     expect(parseArgs(["search", "x", "--trust", "Canonical"]).options.trust).toEqual(["canonical"]);
+  });
+
+  it("defaults to excluding superseded records; --include-superseded opts in", () => {
+    expect(parseArgs(["search", "x"]).options.includeSuperseded).toBeUndefined();
+    expect(parseArgs(["search", "x", "--include-superseded"]).options.includeSuperseded).toBe(true);
   });
 });
 
@@ -61,7 +67,7 @@ describe("formatResult", () => {
           id: "01J9Z6H8Q0X4K3M2N1P5R7T9V0",
           title: "Booking a video meeting",
           summary: "How a patient books a video appointment.",
-          tier: 2,
+          kind: "synthesis",
           trust: "canonical",
           repos: ["kry-meeting"],
           concepts: ["booking-flow"],
@@ -91,7 +97,7 @@ describe("formatResult", () => {
           id: "01J9Z6H8Q0X4K3M2N1P5R7T9V0",
           title: "Booking a video meeting",
           summary: "How a patient books a video appointment.",
-          tier: 2,
+          kind: "synthesis",
           trust: "canonical",
           repos: ["kry-meeting"],
           concepts: ["booking-flow"],
@@ -123,7 +129,7 @@ describe("runKb (end to end over a real corpus dir)", () => {
       {
         title: "Booking a video meeting",
         summary: "How a patient books a video appointment.",
-        tier: 2,
+        kind: "synthesis",
         trust: "canonical",
         repos: ["kry-meeting"],
         concepts: ["booking-flow"],
@@ -136,7 +142,7 @@ describe("runKb (end to end over a real corpus dir)", () => {
       {
         title: "Record access authorization",
         summary: "Who may read a patient's records.",
-        tier: 1,
+        kind: "evidence",
         trust: "proposed",
         repos: ["kry-user"],
         concepts: ["self-patient"],

@@ -42,12 +42,12 @@ beforeAll(() => {
       {
         title: `Record ${i}`,
         summary: `Summary for record ${i}`,
-        tier: 2,
+        kind: "synthesis",
         trust: "proposed",
         repos: ["kry-user"],
         concepts: ["patient-user-link"],
         capabilities: ["access-control"],
-        author: "test@kry.se",
+        author: "agent:test",
       },
       `Body of record ${i}.`,
     );

@@ -13,6 +13,7 @@ import path from "node:path";
 import { CORPUS_LAYOUT, RECORD_EXT } from "./layout.js";
 import type { Frontmatter, KnowledgeRecord } from "./schema.js";
 import { RecordStore, type RecordStoreOptions } from "./RecordStore.js";
+import { liveRecords } from "./supersede.js";
 
 /** A generated file, keyed by its corpus-relative POSIX path. */
 export interface GeneratedFile {
@@ -69,19 +70,20 @@ function sortedGroups(
 
 // ── manifest ────────────────────────────────────────────────────────────────
 
-/** The manifest: a header table plus exactly one row per record (sorted by id). */
+/** The manifest: a header table plus exactly one row per live record (sorted by id). */
 export function generateManifest(records: readonly KnowledgeRecord[]): string {
+  const live = liveRecords(records);
   const header = [
     "# Manifest",
     "",
     "One line per record. Derived from record frontmatter — do not edit by hand.",
     "",
-    "| id | tier | trust | title | repos | concepts | capabilities |",
+    "| id | kind | trust | title | repos | concepts | capabilities |",
     "| --- | --- | --- | --- | --- | --- | --- |",
   ];
-  const rows = byId(records).map((r) => {
+  const rows = byId(live).map((r) => {
     const fm = r.frontmatter;
-    return `| \`${fm.id}\` | ${fm.tier} | ${fm.trust} | ${cell(fm.title)} | ${cell(
+    return `| \`${fm.id}\` | ${fm.kind} | ${fm.trust} | ${cell(fm.title)} | ${cell(
       sortedUnique(fm.repos).join(", "),
     )} | ${cell(sortedUnique(fm.concepts).join(", "))} | ${cell(
       sortedUnique(fm.capabilities).join(", "),
@@ -113,8 +115,8 @@ function renderReverseIndex(
     lines.push(`## ${key}`, "");
     for (const r of records) {
       lines.push(
-        `- \`${r.frontmatter.id}\` — ${oneLine(r.frontmatter.title)} (tier ${
-          r.frontmatter.tier
+        `- \`${r.frontmatter.id}\` — ${oneLine(r.frontmatter.title)} (${
+          r.frontmatter.kind
         }, ${r.frontmatter.trust})`,
       );
     }
@@ -127,7 +129,7 @@ export function generateRepoIndex(records: readonly KnowledgeRecord[]): string {
   return renderReverseIndex(
     "Index — by repo",
     "No records yet.",
-    groupByField(records, (fm) => fm.repos),
+    groupByField(liveRecords(records), (fm) => fm.repos),
   );
 }
 
@@ -135,7 +137,7 @@ export function generateConceptIndex(records: readonly KnowledgeRecord[]): strin
   return renderReverseIndex(
     "Index — by concept",
     "No records yet.",
-    groupByField(records, (fm) => fm.concepts),
+    groupByField(liveRecords(records), (fm) => fm.concepts),
   );
 }
 
@@ -143,7 +145,7 @@ export function generateCapabilityIndex(records: readonly KnowledgeRecord[]): st
   return renderReverseIndex(
     "Index — by capability",
     "No records yet.",
-    groupByField(records, (fm) => fm.capabilities),
+    groupByField(liveRecords(records), (fm) => fm.capabilities),
   );
 }
 
@@ -169,7 +171,7 @@ function renderView(
     const fm = r.frontmatter;
     lines.push(`## ${oneLine(fm.title)}`, "");
     lines.push(`- id: \`${fm.id}\``);
-    lines.push(`- tier: ${fm.tier} · trust: ${fm.trust}`);
+    lines.push(`- kind: ${fm.kind} · trust: ${fm.trust}`);
     lines.push(`- summary: ${oneLine(fm.summary)}`);
     lines.push(`- repos: ${sortedUnique(fm.repos).join(", ") || "—"}`);
     lines.push(`- concepts: ${sortedUnique(fm.concepts).join(", ") || "—"}`);
@@ -190,21 +192,25 @@ function renderView(
 export function generateArtifacts(
   records: readonly KnowledgeRecord[],
 ): GeneratedFile[] {
+  // Supersede is authoritative: derived artifacts describe only the live corpus.
+  // The reverse-index/manifest helpers filter too, but the view loops below group
+  // records directly, so filter once here and drive everything off the live set.
+  const live = liveRecords(records);
   const files: GeneratedFile[] = [
-    { path: CORPUS_LAYOUT.manifest, content: generateManifest(records) },
-    { path: CORPUS_LAYOUT.byRepo, content: generateRepoIndex(records) },
-    { path: CORPUS_LAYOUT.byConcept, content: generateConceptIndex(records) },
-    { path: CORPUS_LAYOUT.byCapability, content: generateCapabilityIndex(records) },
+    { path: CORPUS_LAYOUT.manifest, content: generateManifest(live) },
+    { path: CORPUS_LAYOUT.byRepo, content: generateRepoIndex(live) },
+    { path: CORPUS_LAYOUT.byConcept, content: generateConceptIndex(live) },
+    { path: CORPUS_LAYOUT.byCapability, content: generateCapabilityIndex(live) },
   ];
 
-  for (const [repo, group] of sortedGroups(groupByField(records, (fm) => fm.repos))) {
+  for (const [repo, group] of sortedGroups(groupByField(live, (fm) => fm.repos))) {
     files.push({
       path: `${CORPUS_LAYOUT.repoViews}/${viewFileName(repo)}`,
       content: renderView("Repo", repo, group),
     });
   }
   for (const [concept, group] of sortedGroups(
-    groupByField(records, (fm) => fm.concepts),
+    groupByField(live, (fm) => fm.concepts),
   )) {
     files.push({
       path: `${CORPUS_LAYOUT.conceptViews}/${viewFileName(concept)}`,
