@@ -233,3 +233,169 @@ describe("incremental update", () => {
     expect(result.facets.repos["kry-meeting"]).toBe(1);
   });
 });
+
+// ── supersede-aware retrieval ───────────────────────────────────────────────────
+
+describe("supersede-aware retrieval", () => {
+  const OLD = "01J9Z6H8Q0X4K3M2N1P5R7T9W0";
+  const NEW = "01J9Z6H8Q0X4K3M2N1P5R7T9W1";
+  const shared = {
+    kind: "synthesis" as const,
+    trust: "canonical" as const,
+    repos: ["kry-x"],
+    concepts: ["thing-x"],
+    capabilities: ["cap-x"],
+  };
+  const oldRec = rec(OLD, { title: "Old claim", summary: "old", ...shared }, "quokka body old\n");
+  const newRec = rec(
+    NEW,
+    { title: "New claim", summary: "new", ...shared, supersedes: OLD },
+    "quokka body new\n",
+  );
+
+  let idx: SqliteIndex;
+  beforeEach(() => {
+    idx = SqliteIndex.build([oldRec, newRec]);
+  });
+  afterEach(() => {
+    idx.close();
+  });
+
+  it("hides a superseded record and keeps the newest by default", () => {
+    const r = search(idx, "quokka");
+    expect(ids(r)).toEqual([NEW]);
+    expect(r.total).toBe(1);
+    // Facets over the match set also drop the superseded record.
+    expect(r.facets.repos).toEqual({ "kry-x": 1 });
+  });
+
+  it("surfaces history with includeSuperseded", () => {
+    const r = search(idx, "quokka", { includeSuperseded: true });
+    expect(ids(r).sort()).toEqual([OLD, NEW].sort());
+    expect(r.total).toBe(2);
+  });
+
+  it("the surviving record carries its supersedes pointer", () => {
+    const p = search(idx, "quokka").pointers.find((p) => p.id === NEW)!;
+    expect(p.supersedes).toBe(OLD);
+  });
+
+  it("follows a chain — only the head of A ← B ← C survives", () => {
+    const A = "01J9Z6H8Q0X4K3M2N1P5R7T9G0";
+    const B = "01J9Z6H8Q0X4K3M2N1P5R7T9G1";
+    const C = "01J9Z6H8Q0X4K3M2N1P5R7T9G2";
+    const mk = (id: string, sup?: string) =>
+      rec(id, { title: "chain", summary: "chain", ...shared, ...(sup ? { supersedes: sup } : {}) }, "numbat\n");
+    const chain = SqliteIndex.build([mk(A), mk(B, A), mk(C, B)]);
+    try {
+      expect(ids(search(chain, "numbat"))).toEqual([C]);
+    } finally {
+      chain.close();
+    }
+  });
+
+  it("does not hang on a cycle and drops both nodes by default", () => {
+    const A = "01J9Z6H8Q0X4K3M2N1P5R7T9H0";
+    const B = "01J9Z6H8Q0X4K3M2N1P5R7T9H1";
+    const mk = (id: string, sup: string) =>
+      rec(id, { title: "cyc", summary: "cyc", ...shared, supersedes: sup }, "wombat\n");
+    const cyclic = SqliteIndex.build([mk(A, B), mk(B, A)]); // A ⇄ B
+    try {
+      expect(search(cyclic, "wombat").total).toBe(0);
+      // include-superseded still returns them (and still terminates).
+      expect(search(cyclic, "wombat", { includeSuperseded: true }).total).toBe(2);
+    } finally {
+      cyclic.close();
+    }
+  });
+});
+
+// ── trust-boosted ranking ───────────────────────────────────────────────────────
+
+describe("trust-boosted ranking", () => {
+  const base = {
+    kind: "synthesis" as const,
+    repos: ["r"],
+    concepts: ["c"],
+    capabilities: ["cap"],
+  };
+
+  it("ranks canonical above proposed at comparable relevance", () => {
+    const PROP = "01J9Z6H8Q0X4K3M2N1P5R7T9X0";
+    // Canonical id is *higher*, so a plain id tiebreak would rank it LAST — the
+    // boost, not id order, must be what floats it to the top.
+    const CAN = "01J9Z6H8Q0X4K3M2N1P5R7T9X9";
+    const prop = rec(PROP, { title: "Zebra", summary: "zebra zebra", trust: "proposed", ...base }, "zebra\n");
+    const can = rec(CAN, { title: "Zebra", summary: "zebra zebra", trust: "canonical", ...base }, "zebra\n");
+    const i = SqliteIndex.build([prop, can]);
+    try {
+      expect(ids(search(i, "zebra"))).toEqual([CAN, PROP]);
+    } finally {
+      i.close();
+    }
+  });
+
+  it("does not bury a much-more-relevant proposed under a barely-relevant canonical", () => {
+    const PROP = "01J9Z6H8Q0X4K3M2N1P5R7T9Y0";
+    const CAN = "01J9Z6H8Q0X4K3M2N1P5R7T9Y1";
+    // proposed: term in the title and repeated in the body → very relevant.
+    const prop = rec(PROP, { title: "Otter otter otter", summary: "otter otter", trust: "proposed", ...base }, "otter otter otter otter\n");
+    // canonical: a single body mention → barely relevant. The 15% boost on a
+    // near-zero score cannot overtake the large relevance gap.
+    const can = rec(CAN, { title: "Unrelated", summary: "nothing", trust: "canonical", ...base }, "one otter here\n");
+    const i = SqliteIndex.build([prop, can]);
+    try {
+      expect(ids(search(i, "otter"))).toEqual([PROP, CAN]);
+    } finally {
+      i.close();
+    }
+  });
+});
+
+// ── co-located record surfacing ─────────────────────────────────────────────────
+
+describe("co-located record surfacing", () => {
+  it("links live records sharing a repo AND a concept, but not repo-only overlaps", () => {
+    const ONE = "01J9Z6H8Q0X4K3M2N1P5R7T9Z0";
+    const TWO = "01J9Z6H8Q0X4K3M2N1P5R7T9Z1";
+    const THREE = "01J9Z6H8Q0X4K3M2N1P5R7T9Z2";
+    const mk = (id: string, concept: string) =>
+      rec(
+        id,
+        { title: "claim", summary: "platypus", kind: "synthesis", trust: "proposed", repos: ["r1"], concepts: [concept], capabilities: ["x"] },
+        "platypus\n",
+      );
+    // ONE and TWO share repo r1 AND concept c1; THREE shares only the repo.
+    const i = SqliteIndex.build([mk(ONE, "c1"), mk(TWO, "c1"), mk(THREE, "c2")]);
+    try {
+      const byId = new Map(search(i, "platypus").pointers.map((p) => [p.id, p.coLocated]));
+      expect(byId.get(ONE)).toEqual([TWO]);
+      expect(byId.get(TWO)).toEqual([ONE]);
+      expect(byId.get(THREE)).toEqual([]);
+    } finally {
+      i.close();
+    }
+  });
+
+  it("does not co-locate a superseded record, even in history mode", () => {
+    const KEPT = "01J9Z6H8Q0X4K3M2N1P5R7T9K1";
+    const GONE = "01J9Z6H8Q0X4K3M2N1P5R7T9K0";
+    const mk = (id: string, sup?: string) =>
+      rec(
+        id,
+        { title: "claim", summary: "echidna", kind: "synthesis", trust: "proposed", repos: ["r1"], concepts: ["c1"], capabilities: ["x"], ...(sup ? { supersedes: sup } : {}) },
+        "echidna\n",
+      );
+    // KEPT supersedes GONE; both overlap on repo+concept.
+    const i = SqliteIndex.build([mk(GONE), mk(KEPT, GONE)]);
+    try {
+      const r = search(i, "echidna", { includeSuperseded: true });
+      const byId = new Map(r.pointers.map((p) => [p.id, p.coLocated]));
+      // GONE is superseded → excluded from co-location; KEPT's only peer is GONE.
+      expect(byId.get(GONE)).toEqual([]);
+      expect(byId.get(KEPT)).toEqual([]);
+    } finally {
+      i.close();
+    }
+  });
+});

@@ -123,6 +123,29 @@ describe("generateArtifacts", () => {
   });
 });
 
+describe("supersede-aware artifacts", () => {
+  const OLD = "01J9Z6H8Q0X4K3M2N1P5R7T9W0";
+  const NEW = "01J9Z6H8Q0X4K3M2N1P5R7T9W1";
+  const oldRec = rec(OLD, { title: "Old claim" });
+  const newRec = rec(NEW, { title: "New claim", supersedes: OLD });
+
+  it("keeps only the surviving record in the manifest", () => {
+    const md = generateManifest([oldRec, newRec]);
+    const rows = md.split("\n").filter((l) => l.startsWith("| `"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain(NEW);
+    expect(md).not.toContain(OLD);
+  });
+
+  it("excludes superseded records from every derived artifact", () => {
+    const all = generateArtifacts([oldRec, newRec])
+      .map((f) => f.content)
+      .join("\n");
+    expect(all).toContain(NEW);
+    expect(all).not.toContain(OLD);
+  });
+});
+
 describe("on-disk regeneration", () => {
   let root: string;
   beforeEach(() => {

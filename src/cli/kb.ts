@@ -26,6 +26,7 @@ Options:
   --kind <synthesis|evidence>   filter by record kind (repeatable / comma-separated)
   --trust <proposed|canonical>  filter by trust status
   --limit <n>            max pointers to print (default 20)
+  --include-superseded   also show records that a newer record supersedes
   --corpus <dir>         corpus root (default: $KB_CORPUS or ./corpus)
   --json                 print the raw tier-1 slice as JSON
 `;
@@ -69,6 +70,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const kinds: RecordKind[] = [];
   const trusts: string[] = [];
   let limit: number | undefined;
+  let includeSuperseded = false;
   let corpus = process.env["KB_CORPUS"] ?? "./corpus";
   let json = false;
   const positional: string[] = [];
@@ -120,6 +122,9 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         }
         break;
       }
+      case "--include-superseded":
+        includeSuperseded = true;
+        break;
       case "--corpus":
         corpus = takeValue(arg, rest[++i]);
         break;
@@ -139,6 +144,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     kind?: RecordKind[];
     trust?: string[];
     limit?: number;
+    includeSuperseded?: boolean;
   } = {};
   if (repos.length) options.repos = repos;
   if (concepts.length) options.concepts = concepts;
@@ -146,6 +152,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (kinds.length) options.kind = kinds;
   if (trusts.length) options.trust = trusts;
   if (limit !== undefined) options.limit = limit;
+  if (includeSuperseded) options.includeSuperseded = true;
 
   return { command, query: positional.join(" "), options, corpus, json };
 }
@@ -168,7 +175,10 @@ export function formatResult(result: SearchResult): string {
     // bm25 is negative (more negative = more relevant); normalise a rounded -0.00.
     const score = p.score === null ? null : p.score.toFixed(2).replace(/^-0\.00$/, "0.00");
     const rank = score === null ? "" : `  ·  bm25 ${score}`;
-    lines.push(`• ${p.title}  [${p.kind} · ${p.trust}]${rank}`);
+    // `supersedes` is only non-null under --include-superseded (a superseding
+    // record); mark it so a history listing reads clearly.
+    const supersedesTag = p.supersedes ? "  ·  supersedes " + p.supersedes : "";
+    lines.push(`• ${p.title}  [${p.kind} · ${p.trust}]${rank}${supersedesTag}`);
     lines.push(`    ${p.summary}`);
     lines.push(`    ${p.id}  —  ${p.path}`);
     const tags = [
@@ -177,6 +187,8 @@ export function formatResult(result: SearchResult): string {
       p.capabilities.length ? `capabilities: ${p.capabilities.join(", ")}` : "",
     ].filter(Boolean);
     if (tags.length) lines.push(`    ${tags.join("  |  ")}`);
+    // Co-located live claims — other results sharing a repo *and* a concept.
+    if (p.coLocated.length) lines.push(`    ↔ also claims here: ${p.coLocated.join(", ")}`);
     lines.push("");
   }
 

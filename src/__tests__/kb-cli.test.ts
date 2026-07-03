@@ -52,6 +52,11 @@ describe("parseArgs", () => {
     expect(parseArgs(["search", "x", "--kind", "Synthesis"]).options.kind).toEqual(["synthesis"]);
     expect(parseArgs(["search", "x", "--trust", "Canonical"]).options.trust).toEqual(["canonical"]);
   });
+
+  it("defaults to excluding superseded records; --include-superseded opts in", () => {
+    expect(parseArgs(["search", "x"]).options.includeSuperseded).toBeUndefined();
+    expect(parseArgs(["search", "x", "--include-superseded"]).options.includeSuperseded).toBe(true);
+  });
 });
 
 describe("formatResult", () => {

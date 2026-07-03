@@ -37,14 +37,19 @@ export const BM25_WEIGHTS = { title: 10, summary: 5, body: 1, aliases: 8 } as co
 // exists" error.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS records (
-  rowid   INTEGER PRIMARY KEY,
-  id      TEXT    NOT NULL UNIQUE,
-  path    TEXT    NOT NULL,
-  title   TEXT    NOT NULL,
-  summary TEXT    NOT NULL,
-  kind    TEXT    NOT NULL,
-  trust   TEXT    NOT NULL
+  rowid      INTEGER PRIMARY KEY,
+  id         TEXT    NOT NULL UNIQUE,
+  path       TEXT    NOT NULL,
+  title      TEXT    NOT NULL,
+  summary    TEXT    NOT NULL,
+  kind       TEXT    NOT NULL,
+  trust      TEXT    NOT NULL,
+  -- id this record supersedes, or NULL. The read side excludes records that some
+  -- other record supersedes (see query.ts / corpus/supersede.ts).
+  supersedes TEXT
 );
+-- Look up "is this id superseded by anyone?" — the exclusion predicate's join key.
+CREATE INDEX IF NOT EXISTS idx_records_supersedes ON records (supersedes);
 
 CREATE TABLE IF NOT EXISTS record_tags (
   record_rowid INTEGER NOT NULL,
@@ -113,6 +118,7 @@ export class SqliteIndex {
       fm.summary,
       fm.kind,
       fm.trust,
+      fm.supersedes ?? null,
     );
     const rowid = Number(info.lastInsertRowid);
 
@@ -166,7 +172,7 @@ export class SqliteIndex {
   }
   private get insertRecord() {
     return (this.#insertRecord ??= this.db.prepare(
-      "INSERT INTO records (id, path, title, summary, kind, trust) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO records (id, path, title, summary, kind, trust, supersedes) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ));
   }
   private get insertFts() {
