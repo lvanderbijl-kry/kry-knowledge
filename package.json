@@ -17,6 +17,7 @@
     "test:watch": "NODE_OPTIONS=--experimental-sqlite vitest"
   },
   "dependencies": {
+    "@aws-sdk/client-ssm": "^3.1078.0",
     "yaml": "^2.4.0",
     "zod": "^3.23.8"
   },
