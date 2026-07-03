@@ -1,9 +1,11 @@
 # Automatic Copilot code review on PRs
 
-This repo is configured so **every pull request automatically gets a GitHub
-Copilot code review** — on PR open and on each subsequent push. This backs the
+This repo **can be configured so every pull request automatically gets a GitHub
+Copilot code review** — on PR open and on each subsequent push. The ruleset that
+enables this lives in GitHub repo settings, not in the repo, so it must be
+applied once (via the script or UI below) before it takes effect. This backs the
 Kry PR flow: the `kry-pr-comment-handler` step waits for Copilot's automatic
-review before handling comments, so the review must fire reliably.
+review before handling comments, so once enabled the review must fire reliably.
 
 As of September 2025 this is a **standalone branch-ruleset rule** — it is no
 longer tied to "require a pull request before merging". A branch ruleset on the

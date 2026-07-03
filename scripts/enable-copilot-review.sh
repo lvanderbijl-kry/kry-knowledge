@@ -43,6 +43,29 @@ DOCS_HINT="See docs/copilot-code-review.md for the manual UI steps."
 err()  { printf '\033[31m%s\033[0m\n' "$*" >&2; }
 info() { printf '%s\n' "$*"; }
 
+# Escape an arbitrary string so it can be embedded in a JSON double-quoted
+# value. RULESET_NAME is env-overridable, so a name with quotes/backslashes or
+# newlines would otherwise produce an invalid (or unintentionally extended)
+# request body.
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"    # backslash first
+  s="${s//\"/\\\"}"    # double quote
+  s="${s//$'\n'/\\n}"  # newline
+  s="${s//$'\r'/\\r}"  # carriage return
+  s="${s//$'\t'/\\t}"  # tab
+  printf '%s' "$s"
+}
+
+# The boolean parameters are injected into JSON as raw tokens, so they must be
+# exactly true/false or the payload becomes invalid JSON.
+for var in REVIEW_ON_PUSH REVIEW_DRAFTS; do
+  case "${!var}" in
+    true|false) ;;
+    *) err "$var must be 'true' or 'false' (got: '${!var}')."; exit 1 ;;
+  esac
+done
+
 manual_steps() {
   cat <<EOF
 
@@ -91,11 +114,14 @@ info "Ruleset: \"$RULESET_NAME\" (review_on_push=$REVIEW_ON_PUSH, review_drafts=
 
 # ---- payload -----------------------------------------------------------------
 # Target the default branch via the ~DEFAULT_BRANCH meta-ref so this keeps
-# working if the default branch is ever renamed.
+# working if the default branch is ever renamed. The ruleset name is JSON-escaped
+# because it is env-overridable; the booleans were validated above.
+
+RULESET_NAME_JSON="$(json_escape "$RULESET_NAME")"
 
 payload="$(cat <<EOF
 {
-  "name": "${RULESET_NAME}",
+  "name": "${RULESET_NAME_JSON}",
   "target": "branch",
   "enforcement": "active",
   "conditions": {
