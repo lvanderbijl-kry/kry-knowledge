@@ -19,6 +19,18 @@
 import { RECORD_KINDS, type RecordKind } from "../corpus/schema.js";
 import type { SearchOptions } from "../search/query.js";
 import type { ReadModel } from "../read/ReadModel.js";
+import { parseWriteInput, type WriteService } from "../write/WriteService.js";
+
+/**
+ * Write capability for the dispatch layer: the append service plus the opaque
+ * author principal resolved from the authenticated caller. Supplied only on the
+ * write-enabled transport path — read-only dispatch omits it, and then
+ * `knowledge_write` is neither advertised nor callable.
+ */
+export interface WriteContext {
+  readonly writer: WriteService;
+  readonly author: string;
+}
 
 /** The single MCP protocol version we implement; advertised on initialize. */
 export const PROTOCOL_VERSION = "2025-06-18";
@@ -142,6 +154,49 @@ export const TOOL_DEFINITIONS = [
     },
   },
 ] as const;
+
+const TAG_ARRAY_DESC = { ...TAG_ARRAY, description: "A string, or an array of strings." } as const;
+
+/**
+ * The write tool. Advertised (and callable) only on the write-enabled transport
+ * path — see {@link dispatchAsync}. `author`, `id`, `trust` and dates are set by
+ * the service, never the caller, so they are not inputs here.
+ */
+export const WRITE_TOOL_DEFINITION = {
+  name: "knowledge_write",
+  description:
+    "Append a knowledge record to the corpus: validates schema + controlled vocabulary, rejects PII, " +
+    "snapshots citations, commits and pushes. Attribution (author), id, trust and dates are set by the " +
+    "service. Returns the new record's id plus any dedup/supersede candidates — prefer setting " +
+    "'supersedes' to replace a near-duplicate over creating a fork.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      summary: { type: "string" },
+      body: { type: "string", description: "The cited prose body of the record." },
+      repos: TAG_ARRAY_DESC,
+      concepts: TAG_ARRAY_DESC,
+      capabilities: TAG_ARRAY_DESC,
+      kind: { type: "string", enum: [...RECORD_KINDS] },
+      aliases: TAG_ARRAY_DESC,
+      citations: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            ref: { type: "string", description: "A repo/path:line source location." },
+            snapshot_sha: { type: "string", description: "The commit/blob sha the ref was captured against." },
+            captured: { type: "string", description: "ISO date (YYYY-MM-DD); defaults to today." },
+          },
+          required: ["ref", "snapshot_sha"],
+        },
+      },
+      supersedes: { type: "string", description: "ULID of a record this one replaces." },
+    },
+    required: ["title", "summary", "body", "kind"],
+  },
+} as const;
 
 // ── argument coercion ─────────────────────────────────────────────────────────
 
@@ -316,6 +371,83 @@ export function dispatchBody(model: ReadModel, body: unknown): JsonRpcResponse[]
   const responses: JsonRpcResponse[] = [];
   for (const message of messages) {
     const response = dispatch(model, message);
+    if (response !== null) responses.push(response);
+  }
+  return responses;
+}
+
+/** Run `knowledge_write` and return its raw result payload (id + candidates). */
+async function callWriteTool(ctx: WriteContext, rawArgs: unknown): Promise<unknown> {
+  const input = parseWriteInput(rawArgs);
+  const result = await ctx.writer.write(input, { author: ctx.author });
+  return {
+    id: result.id,
+    path: result.path,
+    trust: result.frontmatter.trust,
+    author: result.frontmatter.author,
+    commit: result.commit,
+    candidates: result.candidates,
+  };
+}
+
+/** Is `message` shaped like a JSON-RPC request object (not a batch/scalar)? */
+function isRequestObject(message: unknown): message is JsonRpcRequest {
+  return message !== null && typeof message === "object" && !Array.isArray(message);
+}
+
+/**
+ * Async dispatch: identical to {@link dispatch} for reads, but when a
+ * {@link WriteContext} is supplied it also advertises `knowledge_write` in
+ * `tools/list` and handles its `tools/call` (which awaits a git push). Every other
+ * method — and all dispatch when no write context is present — delegates to the
+ * synchronous {@link dispatch}, so the read path is entirely unchanged.
+ */
+export async function dispatchAsync(
+  model: ReadModel,
+  message: unknown,
+  ctx?: WriteContext,
+): Promise<JsonRpcResponse | null> {
+  if (ctx && isRequestObject(message) && message.id !== undefined && message.jsonrpc === "2.0") {
+    const id = message.id ?? null;
+    if (message.method === "tools/list") {
+      return success(id, { tools: [...TOOL_DEFINITIONS, WRITE_TOOL_DEFINITION] });
+    }
+    if (message.method === "tools/call") {
+      const params = (message.params ?? {}) as { name?: unknown; arguments?: unknown };
+      if (params.name === "knowledge_write") {
+        try {
+          return success(id, toolResult(await callWriteTool(ctx, params.arguments)));
+        } catch (err) {
+          // Write failures (validation, PII, vocab, push race, …) are reported as
+          // MCP error *results*, not protocol errors — the model reacts to them as a
+          // tool outcome. Messages are already token-scrubbed by GitCorpus.
+          return success(id, toolError(err instanceof Error ? err.message : String(err)));
+        }
+      }
+    }
+  }
+  return dispatch(model, message);
+}
+
+/**
+ * Async counterpart of {@link dispatchBody}: dispatch a single message or a batch,
+ * awaiting each (so a `knowledge_write` call completes before we reply). Used by the
+ * HTTP transport; notifications drop out just as in {@link dispatchBody}.
+ *
+ * The current model is resolved *per message* via `getModel`, not captured once: a
+ * `knowledge_write` earlier in a batch swaps in a rebuilt model and closes the
+ * previous one, so a single captured reference would be closed out from under the
+ * reads that follow it in the same batch.
+ */
+export async function dispatchBodyAsync(
+  getModel: () => ReadModel,
+  body: unknown,
+  ctx?: WriteContext,
+): Promise<JsonRpcResponse[]> {
+  const messages = Array.isArray(body) ? body : [body];
+  const responses: JsonRpcResponse[] = [];
+  for (const message of messages) {
+    const response = await dispatchAsync(getModel(), message, ctx);
     if (response !== null) responses.push(response);
   }
   return responses;

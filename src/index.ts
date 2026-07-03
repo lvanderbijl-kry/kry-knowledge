@@ -5,8 +5,13 @@ import { loadKrySecrets } from "./secrets.js";
 import { GitCorpus } from "./corpus/GitCorpus.js";
 import { RecordStore } from "./corpus/RecordStore.js";
 import { ReadModel, type ReadModelOptions } from "./read/ReadModel.js";
-import { isAuthorized } from "./http/auth.js";
-import { dispatchBody, PARSE_ERROR } from "./mcp/server.js";
+import { isAuthorized, authorPrincipal } from "./http/auth.js";
+import { dispatchBodyAsync, PARSE_ERROR, type WriteContext } from "./mcp/server.js";
+import { WriteService, parseWriteInput, WriteValidationError } from "./write/WriteService.js";
+import { PiiRejectedError } from "./write/pii.js";
+import { RecordParseError } from "./corpus/schema.js";
+import { Vocabulary, VocabularyError } from "./corpus/Vocabulary.js";
+import { PushRaceError } from "./corpus/GitCorpus.js";
 import type { RecordKind } from "./corpus/schema.js";
 import type { SearchOptions } from "./search/query.js";
 
@@ -54,6 +59,16 @@ export function newIndexState(): IndexState {
  */
 export interface ReadModelHolder {
   model?: ReadModel;
+}
+
+/**
+ * Mutable holder for the resident {@link WriteService}. Like {@link ReadModelHolder},
+ * it is created before the corpus clone finishes and read lazily by the handler:
+ * `undefined` until boot wires the writer (the write routes answer 503 meanwhile),
+ * or left `undefined` entirely when the corpus is read-only (no write credential).
+ */
+export interface WriteServiceHolder {
+  writer?: WriteService;
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
@@ -148,7 +163,8 @@ async function handleMcp(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   config: AppConfig,
-  model: ReadModel | undefined,
+  models: ReadModelHolder,
+  writers: WriteServiceHolder,
 ): Promise<void> {
   const method = req.method ?? "GET";
   // Server→client streaming (GET/SSE) is out of scope for this synchronous tool
@@ -162,10 +178,15 @@ async function handleMcp(
     sendUnauthorized(res);
     return;
   }
-  if (!model) {
+  if (!models.model) {
     sendJson(res, 503, { error: "starting" });
     return;
   }
+  // The write tool is exposed only when the corpus is writable; the author is the
+  // opaque principal derived from the (already-validated) bearer credential.
+  const author = authorPrincipal(req.headers.authorization, config.mcpBearerToken);
+  const writeContext: WriteContext | undefined =
+    writers.writer && author ? { writer: writers.writer, author } : undefined;
 
   let raw: string;
   try {
@@ -197,8 +218,16 @@ async function handleMcp(
     return;
   }
 
+  // Only gate on residency here (still booting → 503); the model itself is resolved
+  // fresh per message inside dispatchBodyAsync. A `knowledge_write` earlier in a batch
+  // rebuilds and closes the resident model, so a single snapshot taken here would be
+  // closed out from under later reads in the same batch.
+  if (!models.model) {
+    sendJson(res, 503, { error: "starting" });
+    return;
+  }
   const isBatch = Array.isArray(parsed);
-  const responses = dispatchBody(model, parsed);
+  const responses = await dispatchBodyAsync(() => models.model!, parsed, writeContext);
   // An all-notification body produces no responses → 202 Accepted, no body.
   if (responses.length === 0) {
     res.writeHead(202);
@@ -287,11 +316,105 @@ function handleApi(
   }
 }
 
+/** HTTP status for a write failure: 400 for a bad draft, 409 for a lost push race, else 500. */
+function writeErrorStatus(err: unknown): number {
+  if (
+    err instanceof WriteValidationError ||
+    err instanceof PiiRejectedError ||
+    err instanceof RecordParseError ||
+    err instanceof VocabularyError
+  ) {
+    return 400;
+  }
+  if (err instanceof PushRaceError) return 409;
+  return 500;
+}
+
+/**
+ * The REST write endpoint (`POST /api/write`, §5 Phase 3). Bearer-authed; the
+ * author is the opaque principal derived from the credential (never the body).
+ * Answers 503 whenever no writer is wired — whether still booting or the corpus is
+ * read-only. Maps a bad draft to 400, a lost push race to 409.
+ */
+async function handleWrite(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  config: AppConfig,
+  writer: WriteService | undefined,
+): Promise<void> {
+  if (!isAuthorized(req.headers.authorization, config.mcpBearerToken)) {
+    sendUnauthorized(res);
+    return;
+  }
+  if ((req.method ?? "GET") !== "POST") {
+    res.setHeader("Allow", "POST");
+    sendJson(res, 405, { error: "method_not_allowed" });
+    return;
+  }
+  if (!writer) {
+    // No writer: either still booting, or the corpus is read-only. Either way the
+    // caller can't write right now.
+    sendJson(res, 503, { error: "write_unavailable" });
+    return;
+  }
+  const author = authorPrincipal(req.headers.authorization, config.mcpBearerToken);
+  if (!author) {
+    sendUnauthorized(res);
+    return;
+  }
+
+  let raw: string;
+  try {
+    raw = await readBody(req, config.maxBodyBytes);
+  } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      const body = JSON.stringify({ error: "payload_too_large" });
+      res.writeHead(413, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(body),
+        Connection: "close",
+      });
+      res.end(body);
+      return;
+    }
+    throw err;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    sendJson(res, 400, { error: "invalid_json" });
+    return;
+  }
+
+  try {
+    const result = await writer.write(parseWriteInput(parsed), { author });
+    sendJson(res, 201, {
+      id: result.id,
+      path: result.path,
+      trust: result.frontmatter.trust,
+      author: result.frontmatter.author,
+      commit: result.commit,
+      candidates: result.candidates,
+    });
+  } catch (err) {
+    const status = writeErrorStatus(err);
+    if (status === 500) {
+      console.error("[knowledge-service] /api/write internal error:", err);
+      sendJson(res, 500, { error: "internal" });
+      return;
+    }
+    sendJson(res, status, { error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 /** Build the request handler bound to the given config, index state and read model. */
 export function createRequestHandler(
   config: AppConfig,
   indexState: IndexState,
   models: ReadModelHolder = {},
+  writers: WriteServiceHolder = {},
 ): http.RequestListener {
   return (req, res) => {
     const method = req.method ?? "GET";
@@ -330,8 +453,17 @@ export function createRequestHandler(
     // path are caught so a bad request can never crash the process or hang the
     // socket without a response.
     if (path === "/mcp") {
-      handleMcp(req, res, config, models.model).catch((err) => {
+      handleMcp(req, res, config, models, writers).catch((err) => {
         console.error("[knowledge-service] /mcp handler error:", err);
+        if (!res.headersSent) sendJson(res, 500, { error: "internal" });
+      });
+      return;
+    }
+    // The write route is POST-only and async; keep it ahead of the GET-only read
+    // mirror so /api/write isn't swallowed by that handler's 405.
+    if (path === "/api/write") {
+      handleWrite(req, res, config, writers.writer).catch((err) => {
+        console.error("[knowledge-service] /api/write handler error:", err);
         if (!res.headersSent) sendJson(res, 500, { error: "internal" });
       });
       return;
@@ -350,8 +482,9 @@ export function createServer(
   config: AppConfig,
   indexState: IndexState,
   models: ReadModelHolder = {},
+  writers: WriteServiceHolder = {},
 ): http.Server {
-  return http.createServer(createRequestHandler(config, indexState, models));
+  return http.createServer(createRequestHandler(config, indexState, models, writers));
 }
 
 /** Injectable seam so the boot build is testable without shelling out to git. */
@@ -407,22 +540,52 @@ async function main(): Promise<void> {
   // clone + index build (covered by the target group's health-check grace period).
   const indexState = newIndexState();
   const models: ReadModelHolder = {};
-  const server = createServer(config, indexState, models);
+  const writers: WriteServiceHolder = {};
+  const server = createServer(config, indexState, models, writers);
   server.listen(config.port, () => {
     console.log(
       `[knowledge-service] listening on :${config.port} (commit ${config.commitHash})`,
     );
   });
 
+  const asOf = todayIso();
   try {
     console.log(`[knowledge-service] cloning corpus ${config.corpus.repoUrl}`);
-    models.model = await bootReadModel(config.corpus, indexState, { asOf: todayIso() });
+    // Build the corpus once and share it between the read model and the writer, so
+    // both operate on the same on-disk checkout (the writer commits + pushes it).
+    const corpus = new GitCorpus(config.corpus);
+    models.model = await bootReadModel(config.corpus, indexState, { asOf }, { corpus });
+    writers.writer = new WriteService({
+      corpus,
+      root: corpus.localPath,
+      vocabulary: loadVocabulary(),
+      asOf,
+      models,
+      indexState,
+    });
     console.log(
-      `[knowledge-service] corpus index ready: ${indexState.recordCount} records`,
+      `[knowledge-service] corpus index ready: ${indexState.recordCount} records (write path enabled)`,
     );
   } catch (err) {
     indexState.error = err instanceof Error ? err.message : String(err);
     console.error("[knowledge-service] failed to build corpus index:", indexState.error);
+  }
+}
+
+/**
+ * Load the controlled vocabulary that write-time tag validation enforces. A load
+ * failure is non-fatal: we log and return `undefined` so writes still work (without
+ * the vocab gate) rather than taking the whole write path down over a glossary hiccup.
+ */
+function loadVocabulary(): Vocabulary | undefined {
+  try {
+    return Vocabulary.loadSeed();
+  } catch (err) {
+    console.warn(
+      "[knowledge-service] could not load controlled vocabulary; writes will skip tag validation:",
+      err instanceof Error ? err.message : String(err),
+    );
+    return undefined;
   }
 }
 
