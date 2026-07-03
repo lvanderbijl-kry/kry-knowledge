@@ -89,8 +89,14 @@ export class PushRaceError extends Error {
   }
 }
 
-/** A push rejected because the local branch is behind the remote — retryable. */
-const PUSH_RACE_RE = /\brejected\b|non-fast-forward|fetch first|Updates were rejected/i;
+/**
+ * A push rejected because the local branch is behind the remote — retryable. Matched
+ * on the non-fast-forward markers only, never a bare "rejected": a server-side refusal
+ * (`! [remote rejected] … (protected branch hook declined)` / permission denied) also
+ * contains "rejected" but is *not* a race, and retrying it would mask the real failure
+ * behind a misleading PushRaceError / 409.
+ */
+const PUSH_RACE_RE = /non-fast-forward|fetch first|Updates were rejected because the remote/i;
 
 export class GitCorpus {
   private readonly repoUrl: string;
@@ -168,6 +174,14 @@ export class GitCorpus {
 
     let lastRace = "";
     for (let attempt = 1; attempt <= attempts; attempt++) {
+      // Build every commit from a pristine tree: hard-reset onto the remote tip and
+      // drop any untracked leftovers *before* prepare(), so the commit contains solely
+      // this attempt's output — never tracked/untracked debris from a previous attempt
+      // or an earlier failed write that a blind `git add -A` would otherwise sweep in.
+      // On a retry the tip is the winner's (we fetched it below), so this doubles as
+      // the conflict-free rebase.
+      await this.git(["-C", this.dir, "reset", "--hard", `origin/${branch}`]);
+      await this.git(["-C", this.dir, "clean", "-fd"]);
       await opts.prepare();
       await this.git(["-C", this.dir, "add", "-A"]);
       await this.git(["-C", this.dir, ...identity, "commit", "-m", opts.message]);
@@ -186,9 +200,8 @@ export class GitCorpus {
         if (!PUSH_RACE_RE.test(message)) throw err;
         lastRace = message;
         if (attempt === attempts) break;
-        // Re-sync onto the winner's tip and replay our append on top of it.
+        // Fetch the winner's tip; the next iteration resets onto it and replays.
         await this.git(["-C", this.dir, ...this.authArgs(), "fetch", "origin", branch]);
-        await this.git(["-C", this.dir, "reset", "--hard", `origin/${branch}`]);
       }
     }
     throw new PushRaceError(attempts, this.scrub(lastRace));

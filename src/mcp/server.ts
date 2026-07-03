@@ -433,16 +433,21 @@ export async function dispatchAsync(
  * Async counterpart of {@link dispatchBody}: dispatch a single message or a batch,
  * awaiting each (so a `knowledge_write` call completes before we reply). Used by the
  * HTTP transport; notifications drop out just as in {@link dispatchBody}.
+ *
+ * The current model is resolved *per message* via `getModel`, not captured once: a
+ * `knowledge_write` earlier in a batch swaps in a rebuilt model and closes the
+ * previous one, so a single captured reference would be closed out from under the
+ * reads that follow it in the same batch.
  */
 export async function dispatchBodyAsync(
-  model: ReadModel,
+  getModel: () => ReadModel,
   body: unknown,
   ctx?: WriteContext,
 ): Promise<JsonRpcResponse[]> {
   const messages = Array.isArray(body) ? body : [body];
   const responses: JsonRpcResponse[] = [];
   for (const message of messages) {
-    const response = await dispatchAsync(model, message, ctx);
+    const response = await dispatchAsync(getModel(), message, ctx);
     if (response !== null) responses.push(response);
   }
   return responses;

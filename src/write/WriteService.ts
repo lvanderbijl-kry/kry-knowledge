@@ -116,7 +116,7 @@ export interface WriteServiceOptions {
   readonly root: string;
   /** Controlled vocabulary; when set, concept/capability tags are validated. */
   readonly vocabulary?: Vocabulary;
-  /** Reference "today" for staleness in the rebuilt model; also the citation `captured` default. */
+  /** Reference "today" for staleness in the rebuilt model + recompiled tier. (The citation `captured` default comes from `now()`, not this.) */
   readonly asOf: string;
   /** Override per-altitude TTL months for the rebuilt model + recompiled tier. */
   readonly ttlMonths?: Partial<Record<Altitude, number>>;

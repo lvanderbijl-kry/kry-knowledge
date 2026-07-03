@@ -218,17 +218,16 @@ async function handleMcp(
     return;
   }
 
-  // Resolve the resident model *after* the body await, not before it: a concurrent
-  // write can swap (and close) the model during that await, so a snapshot taken
-  // earlier could be stale/closed. Read tools then execute synchronously with no
-  // further macrotask yield, so this reference can't be closed out from under them.
-  const model = models.model;
-  if (!model) {
+  // Only gate on residency here (still booting → 503); the model itself is resolved
+  // fresh per message inside dispatchBodyAsync. A `knowledge_write` earlier in a batch
+  // rebuilds and closes the resident model, so a single snapshot taken here would be
+  // closed out from under later reads in the same batch.
+  if (!models.model) {
     sendJson(res, 503, { error: "starting" });
     return;
   }
   const isBatch = Array.isArray(parsed);
-  const responses = await dispatchBodyAsync(model, parsed, writeContext);
+  const responses = await dispatchBodyAsync(() => models.model!, parsed, writeContext);
   // An all-notification body produces no responses → 202 Accepted, no body.
   if (responses.length === 0) {
     res.writeHead(202);
@@ -334,8 +333,8 @@ function writeErrorStatus(err: unknown): number {
 /**
  * The REST write endpoint (`POST /api/write`, §5 Phase 3). Bearer-authed; the
  * author is the opaque principal derived from the credential (never the body).
- * Answers 503 while the corpus isn't resident and 501 when the corpus is read-only
- * (no writer wired). Maps a bad draft to 400, a lost push race to 409.
+ * Answers 503 whenever no writer is wired — whether still booting or the corpus is
+ * read-only. Maps a bad draft to 400, a lost push race to 409.
  */
 async function handleWrite(
   req: http.IncomingMessage,

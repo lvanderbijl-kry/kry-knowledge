@@ -192,6 +192,35 @@ describe("MCP knowledge_write", () => {
     expect(payload.author).toMatch(/^agent:[0-9a-f]{16}$/);
   });
 
+  it("keeps reads working when a batch mixes a write with a following read", async () => {
+    // The write rebuilds and closes the resident model mid-batch; a read after it in
+    // the same batch must still resolve the fresh model, not the closed one.
+    const res = await rpc([
+      {
+        jsonrpc: "2.0",
+        id: 10,
+        method: "tools/call",
+        params: {
+          name: "knowledge_write",
+          arguments: {
+            ...validDraft,
+            title: "Batched write then read",
+            concepts: ["patient-user-link"],
+            capabilities: ["search"],
+          },
+        },
+      },
+      { jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "knowledge_search", arguments: { query: "booking" } } },
+    ]);
+    const body = (await res.json()) as Array<{ id: number; result?: { isError?: boolean }; error?: unknown }>;
+    const write = body.find((r) => r.id === 10);
+    const read = body.find((r) => r.id === 11);
+    expect(write?.result?.isError).toBe(false);
+    // The read succeeded against the rebuilt model — no protocol error, no closed-db throw.
+    expect(read?.error).toBeUndefined();
+    expect(read?.result?.isError).toBe(false);
+  });
+
   it("reports a PII write as an MCP tool error result", async () => {
     const res = await rpc({
       jsonrpc: "2.0",
