@@ -12,7 +12,7 @@ const VALID = `---
 id: 01J9Z6H8Q0X4K3M2N1P5R7T9V0
 title: User ↔ Patient link & the M:N migration
 summary: How patients link to user accounts; the read-side 1:1 assumption.
-tier: 2
+kind: synthesis
 trust: proposed
 repos:
   - kry-user
@@ -40,7 +40,7 @@ describe("parseRecord", () => {
   it("parses valid frontmatter into typed fields", () => {
     const { frontmatter, body } = parseRecord(VALID);
     expect(frontmatter.id).toBe("01J9Z6H8Q0X4K3M2N1P5R7T9V0");
-    expect(frontmatter.tier).toBe(2);
+    expect(frontmatter.kind).toBe("synthesis");
     expect(frontmatter.trust).toBe("proposed");
     expect(frontmatter.repos).toEqual(["kry-user", "kry-meeting"]);
     expect(frontmatter.concepts).toEqual(["patient-user-link", "self-patient"]);
@@ -57,8 +57,8 @@ describe("parseRecord", () => {
     const md = `---
 id: 01J9Z6H8Q0X4K3M2N1P5R7T9V0
 title: Minimal
-summary: A tier-1 map with no citations.
-tier: 1
+summary: A synthesis note with no citations.
+kind: synthesis
 trust: canonical
 repos: []
 concepts: []
@@ -84,13 +84,34 @@ body
   });
 
   it("rejects an unknown frontmatter key (strict schema)", () => {
-    const extra = VALID.replace("tier: 2\n", "tier: 2\nbogus: nope\n");
+    const extra = VALID.replace("kind: synthesis\n", "kind: synthesis\nbogus: nope\n");
     expect(() => parseRecord(extra)).toThrow(/bogus|unrecognized/i);
   });
 
-  it("rejects an out-of-range tier", () => {
-    const badTier = VALID.replace("tier: 2", "tier: 4");
-    expect(() => parseRecord(badTier)).toThrow(/tier/);
+  it("accepts the two record kinds (detail axis)", () => {
+    for (const kind of ["synthesis", "evidence"]) {
+      const md = VALID.replace("kind: synthesis", `kind: ${kind}`);
+      expect(parseRecord(md).frontmatter.kind).toBe(kind);
+    }
+  });
+
+  it("rejects an unknown kind", () => {
+    const badKind = VALID.replace("kind: synthesis", "kind: raw");
+    expect(() => parseRecord(badKind)).toThrow(/kind/);
+  });
+
+  it("rejects the legacy `tier` field (replaced by `kind`)", () => {
+    // A record still carrying the old conflated `tier` axis is now an unknown key.
+    const legacy = VALID.replace("kind: synthesis", "tier: 2");
+    expect(() => parseRecord(legacy)).toThrow(RecordParseError);
+    // …and it fails because `kind` is now required and `tier` is unrecognized.
+    expect(() => parseRecord(legacy)).toThrow(/kind|tier|unrecognized/i);
+  });
+
+  it("rejects an email-shaped author (no PII in the corpus)", () => {
+    const emailAuthor = VALID.replace("author: agent:unit-test", "author: person@example.com");
+    expect(() => parseRecord(emailAuthor)).toThrow(RecordParseError);
+    expect(() => parseRecord(emailAuthor)).toThrow(/author/);
   });
 
   it("rejects a malformed id (not a ULID)", () => {

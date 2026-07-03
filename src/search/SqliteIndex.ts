@@ -4,7 +4,7 @@
 //   • an FTS5 virtual table over the free-text columns (title, summary, body,
 //     aliases) for keyword search, and
 //   • a metadata table (+ a normalised tag table) for structured filtering by
-//     repo / concept / capability / tier / trust.
+//     repo / concept / capability / kind / trust.
 //
 // The index is disposable — it is rebuilt from the corpus at boot and updated
 // incrementally as records are appended (`add`), so it never holds state the
@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS records (
   path    TEXT    NOT NULL,
   title   TEXT    NOT NULL,
   summary TEXT    NOT NULL,
-  tier    INTEGER NOT NULL,
+  kind    TEXT    NOT NULL,
   trust   TEXT    NOT NULL
 );
 
@@ -111,7 +111,7 @@ export class SqliteIndex {
       recordPath(fm.id),
       fm.title,
       fm.summary,
-      fm.tier,
+      fm.kind,
       fm.trust,
     );
     const rowid = Number(info.lastInsertRowid);
@@ -166,7 +166,7 @@ export class SqliteIndex {
   }
   private get insertRecord() {
     return (this.#insertRecord ??= this.db.prepare(
-      "INSERT INTO records (id, path, title, summary, tier, trust) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO records (id, path, title, summary, kind, trust) VALUES (?, ?, ?, ?, ?, ?)",
     ));
   }
   private get insertFts() {

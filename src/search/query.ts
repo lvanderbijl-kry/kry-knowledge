@@ -4,11 +4,12 @@
 // ranked list of *pointers* (id / path / summary / tags, never the full record
 // body) plus the matching index entries as facet counts, so an agent can decide
 // what to fetch without reading source. Keyword relevance comes from FTS5 bm25;
-// filters (repos / concepts / capabilities / tier / trust) narrow structurally.
+// filters (repos / concepts / capabilities / kind / trust) narrow structurally.
 //
 // This module only reads — it never writes — so it goes through
 // `SqliteIndex.connection` rather than owning a database of its own.
 
+import type { RecordKind } from "../corpus/schema.js";
 import type { SqliteIndex, TagKind } from "./SqliteIndex.js";
 import { BM25_WEIGHTS } from "./SqliteIndex.js";
 
@@ -18,7 +19,7 @@ export interface Pointer {
   readonly path: string;
   readonly title: string;
   readonly summary: string;
-  readonly tier: number;
+  readonly kind: RecordKind;
   readonly trust: string;
   readonly repos: string[];
   readonly concepts: string[];
@@ -32,7 +33,7 @@ export interface SearchFilters {
   readonly repos?: readonly string[];
   readonly concepts?: readonly string[];
   readonly capabilities?: readonly string[];
-  readonly tier?: number | readonly number[];
+  readonly kind?: RecordKind | readonly RecordKind[];
   readonly trust?: string | readonly string[];
 }
 
@@ -122,10 +123,10 @@ function buildPredicate(matchExpr: string | null, filters: SearchFilters): Predi
     params.push(kind, ...values);
   }
 
-  const tiers = asArray(filters.tier);
-  if (tiers.length > 0) {
-    clauses.push(`r.tier IN (${placeholders(tiers.length)})`);
-    params.push(...tiers);
+  const kinds = asArray(filters.kind);
+  if (kinds.length > 0) {
+    clauses.push(`r.kind IN (${placeholders(kinds.length)})`);
+    params.push(...kinds);
   }
   const trusts = asArray(filters.trust);
   if (trusts.length > 0) {
@@ -143,7 +144,7 @@ interface CoreRow {
   path: string;
   title: string;
   summary: string;
-  tier: number;
+  kind: RecordKind;
   trust: string;
   score: number | null;
 }
@@ -175,7 +176,7 @@ export function search(
   const order = useFts ? "ORDER BY score ASC, r.id ASC" : "ORDER BY r.id ASC";
   const rowSql =
     `SELECT r.rowid AS rowid, r.id AS id, r.path AS path, r.title AS title, ` +
-    `r.summary AS summary, r.tier AS tier, r.trust AS trust, ${scoreExpr} AS score ` +
+    `r.summary AS summary, r.kind AS kind, r.trust AS trust, ${scoreExpr} AS score ` +
     `${from} ${where} ${order} LIMIT ?`;
   const rows = db.prepare(rowSql).all(...params, limit) as unknown as CoreRow[];
 
@@ -213,7 +214,7 @@ export function search(
       path: row.path,
       title: row.title,
       summary: row.summary,
-      tier: row.tier,
+      kind: row.kind,
       trust: row.trust,
       repos: tags.repos.sort((a, b) => a.localeCompare(b)),
       concepts: tags.concepts.sort((a, b) => a.localeCompare(b)),

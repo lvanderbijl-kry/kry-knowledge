@@ -26,6 +26,22 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** Crockford base32 ULID (26 chars, excludes I, L, O, U). */
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
+/**
+ * An email-shaped value: `local@domain.tld`. `author` is an opaque id assigned by
+ * the service (an agent id or opaque user id), so anything email-shaped is rejected
+ * — the corpus must never carry PII.
+ */
+const EMAIL_SHAPED = /[^@\s]+@[^@\s]+\.[^@\s]+/;
+
+/**
+ * A record's **detail axis** — set by the author. `synthesis` is distilled,
+ * cross-referenced prose; `evidence` is closer to raw primary material. This is
+ * distinct from a page's *altitude* (L1/L2/L3), which is not a record field: the
+ * curator assigns it from a page's `repos` scope (see the structural-curator).
+ */
+export const RECORD_KINDS = ["synthesis", "evidence"] as const;
+export type RecordKind = (typeof RECORD_KINDS)[number];
+
 const isoDate = (field: string) =>
   z.string().regex(ISO_DATE, `${field} must be an ISO date (YYYY-MM-DD)`);
 
@@ -47,8 +63,8 @@ export const frontmatterSchema = z
     id: ulid("id"),
     title: z.string().min(1, "title is required"),
     summary: z.string().min(1, "summary is required"),
-    tier: z.union([z.literal(1), z.literal(2), z.literal(3)], {
-      errorMap: () => ({ message: "tier must be 1 (map), 2 (synthesis) or 3 (raw)" }),
+    kind: z.enum(RECORD_KINDS, {
+      errorMap: () => ({ message: "kind must be 'synthesis' or 'evidence'" }),
     }),
     trust: z.enum(["proposed", "canonical"], {
       errorMap: () => ({ message: "trust must be 'proposed' or 'canonical'" }),
@@ -58,7 +74,12 @@ export const frontmatterSchema = z
     capabilities: z.array(z.string().min(1)),
     aliases: z.array(z.string().min(1)).default([]),
     citations: z.array(citationSchema).default([]),
-    author: z.string().min(1, "author is required"),
+    author: z
+      .string()
+      .min(1, "author is required")
+      .refine((value) => !EMAIL_SHAPED.test(value), {
+        message: "author must be an opaque id (agent/user id), never an email",
+      }),
     created: isoDate("created"),
     last_verified: isoDate("last_verified"),
     supersedes: ulid("supersedes").optional(),

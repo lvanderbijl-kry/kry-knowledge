@@ -76,12 +76,12 @@ export function generateManifest(records: readonly KnowledgeRecord[]): string {
     "",
     "One line per record. Derived from record frontmatter — do not edit by hand.",
     "",
-    "| id | tier | trust | title | repos | concepts | capabilities |",
+    "| id | kind | trust | title | repos | concepts | capabilities |",
     "| --- | --- | --- | --- | --- | --- | --- |",
   ];
   const rows = byId(records).map((r) => {
     const fm = r.frontmatter;
-    return `| \`${fm.id}\` | ${fm.tier} | ${fm.trust} | ${cell(fm.title)} | ${cell(
+    return `| \`${fm.id}\` | ${fm.kind} | ${fm.trust} | ${cell(fm.title)} | ${cell(
       sortedUnique(fm.repos).join(", "),
     )} | ${cell(sortedUnique(fm.concepts).join(", "))} | ${cell(
       sortedUnique(fm.capabilities).join(", "),
@@ -113,8 +113,8 @@ function renderReverseIndex(
     lines.push(`## ${key}`, "");
     for (const r of records) {
       lines.push(
-        `- \`${r.frontmatter.id}\` — ${oneLine(r.frontmatter.title)} (tier ${
-          r.frontmatter.tier
+        `- \`${r.frontmatter.id}\` — ${oneLine(r.frontmatter.title)} (${
+          r.frontmatter.kind
         }, ${r.frontmatter.trust})`,
       );
     }
@@ -169,7 +169,7 @@ function renderView(
     const fm = r.frontmatter;
     lines.push(`## ${oneLine(fm.title)}`, "");
     lines.push(`- id: \`${fm.id}\``);
-    lines.push(`- tier: ${fm.tier} · trust: ${fm.trust}`);
+    lines.push(`- kind: ${fm.kind} · trust: ${fm.trust}`);
     lines.push(`- summary: ${oneLine(fm.summary)}`);
     lines.push(`- repos: ${sortedUnique(fm.repos).join(", ") || "—"}`);
     lines.push(`- concepts: ${sortedUnique(fm.concepts).join(", ") || "—"}`);

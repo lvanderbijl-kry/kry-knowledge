@@ -5,7 +5,7 @@ import type { Frontmatter, KnowledgeRecord } from "../corpus/schema.js";
 
 // ── fixture corpus ────────────────────────────────────────────────────────────
 // A small two-domain corpus (a live service + the test-data generator), enough to
-// exercise keyword hits, structured filters, aliases, tiers, trust and facets.
+// exercise keyword hits, structured filters, aliases, kinds, trust and facets.
 
 const ID = {
   booking: "01J9Z6H8Q0X4K3M2N1P5R7T9V0",
@@ -39,7 +39,7 @@ const bookingRec = rec(
   {
     title: "Booking a video meeting",
     summary: "How a patient books a video appointment.",
-    tier: 2,
+    kind: "synthesis",
     trust: "canonical",
     repos: ["kry-meeting"],
     concepts: ["booking-flow"],
@@ -54,7 +54,7 @@ const linkRec = rec(
   {
     title: "User ↔ Patient link",
     summary: "How patients link to user accounts.",
-    tier: 2,
+    kind: "synthesis",
     trust: "canonical",
     repos: ["kry-user"],
     concepts: ["patient-user-link"],
@@ -68,7 +68,7 @@ const accessRec = rec(
   {
     title: "Record access authorization",
     summary: "Who may read a patient's records.",
-    tier: 1,
+    kind: "evidence",
     trust: "proposed",
     repos: ["kry-user"],
     concepts: ["self-patient"],
@@ -82,7 +82,7 @@ const syntheticRec = rec(
   {
     title: "Generating synthetic patients",
     summary: "How the generator fabricates patient fixtures.",
-    tier: 3,
+    kind: "synthesis",
     trust: "proposed",
     repos: ["kry-test-data-generator"],
     concepts: ["synthetic-data"],
@@ -158,8 +158,9 @@ describe("structured filters", () => {
     );
   });
 
-  it("filters by tier and by trust", () => {
-    expect(ids(search(index, "", { tier: 1 }))).toEqual([ID.access]);
+  it("filters by kind and by trust", () => {
+    // accessRec is the only `evidence` record; the rest are `synthesis`.
+    expect(ids(search(index, "", { kind: "evidence" }))).toEqual([ID.access]);
     expect(ids(search(index, "", { trust: "canonical" })).sort()).toEqual(
       [ID.booking, ID.link].sort(),
     );

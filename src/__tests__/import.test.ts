@@ -62,7 +62,7 @@ describe("importRecords", () => {
     expect(fm.capabilities).toEqual(["access-control"]);
     expect(fm.aliases).toEqual(["users_patients"]);
     expect(fm.repos).toEqual(["kry-user"]);
-    expect(fm.tier).toBe(2);
+    expect(fm.kind).toBe("synthesis");
     expect(fm.trust).toBe("canonical");
     expect(fm.author).toBe(IMPORT_AUTHOR);
     expect(fm.created).toBe(IMPORT_DATE);

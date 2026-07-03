@@ -8,6 +8,7 @@
 
 import { search } from "../search/query.js";
 import type { SqliteIndex } from "../search/SqliteIndex.js";
+import type { RecordKind } from "../corpus/schema.js";
 import { DEFAULT_K, type Question } from "./questions.js";
 
 /** record id → the `<corpus>/<relpath>` it was imported from. */
@@ -18,7 +19,7 @@ export interface RankedHit {
   readonly rank: number;
   readonly source: string;
   readonly title: string;
-  readonly tier: number;
+  readonly kind: RecordKind;
   readonly trust: string;
   readonly score: number | null;
 }
@@ -65,7 +66,7 @@ export function evaluateQuestion(
     rank: i + 1,
     source: sources.get(p.id) ?? `(unknown id ${p.id})`,
     title: p.title,
-    tier: p.tier,
+    kind: p.kind,
     trust: p.trust,
     score: p.score,
   }));

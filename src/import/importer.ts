@@ -3,7 +3,7 @@
 //
 // For each source markdown file we:
 //   • derive title + summary mechanically (frontmatter.ts),
-//   • pull the curated tier / trust / vocab tags / aliases from the source manifest
+//   • pull the curated kind / trust / vocab tags / aliases from the source manifest
 //     (sources.ts),
 //   • assemble a full frontmatter block, validate it against the schema *and* the
 //     controlled vocabulary (so a bad tag fails the import), and
@@ -98,7 +98,7 @@ function buildFrontmatter(
     id,
     title,
     summary,
-    tier: meta.tier ?? 2,
+    kind: meta.kind ?? "synthesis",
     trust: meta.trust ?? "canonical",
     repos: unique(meta.repos ? [...meta.repos] : [corpus.defaultRepo]),
     concepts: unique(meta.concepts ?? []),
@@ -156,7 +156,7 @@ export function importRecords(opts: ImportOptions = {}): ImportResult {
       const source = `${corpus.name}/${relPath}`;
       const meta = corpus.docs[relPath];
       if (!meta) {
-        // Not fatal: the file still imports with defaults (repo + tier-2, no tags)
+        // Not fatal: the file still imports with defaults (repo + synthesis, no tags)
         // and stays FTS-searchable — but flag it so curation keeps pace with the corpus.
         warnings.push({ source, message: "no curated metadata — imported with defaults" });
       }

@@ -20,7 +20,7 @@ function seqIds(): () => string {
 const draft = (over: Partial<RecordDraft> = {}): RecordDraft => ({
   title: "User ↔ Patient link",
   summary: "How patients link to user accounts.",
-  tier: 2,
+  kind: "synthesis",
   trust: "proposed",
   repos: ["kry-user"],
   concepts: ["patient-user-link"],

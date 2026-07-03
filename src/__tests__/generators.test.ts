@@ -24,7 +24,7 @@ function rec(
       id,
       title: `Record ${id.slice(-2)}`,
       summary: "A summary.",
-      tier: 2,
+      kind: "synthesis",
       trust: "proposed",
       repos: ["kry-user"],
       concepts: ["patient-user-link"],
@@ -135,7 +135,7 @@ describe("on-disk regeneration", () => {
   const draft = (over: Partial<RecordDraft>): RecordDraft => ({
     title: "T",
     summary: "S",
-    tier: 2,
+    kind: "synthesis",
     trust: "proposed",
     repos: ["kry-user"],
     concepts: ["patient-user-link"],

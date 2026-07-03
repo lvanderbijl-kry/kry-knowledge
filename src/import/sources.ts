@@ -2,7 +2,7 @@
 // seed corpora (see docs/PLAN.md §9 Phase 1).
 //
 // The importer derives `title`, `summary` and `body` mechanically from each file
-// (see frontmatter.ts). Everything a machine can't infer — the tier, the trust
+// (see frontmatter.ts). Everything a machine can't infer — the kind, the trust
 // level, the controlled-vocabulary `concepts`/`capabilities` tags, retrieval
 // `aliases`, and which repo(s) a doc is *about* — is curated here, one entry per
 // source file keyed by its path relative to the corpus root.
@@ -12,11 +12,16 @@
 
 import os from "node:os";
 import path from "node:path";
+import type { RecordKind } from "../corpus/schema.js";
 
 /** Curated, per-document frontmatter overrides. Everything is optional. */
 export interface DocMeta {
-  /** 1 map · 2 synthesis · 3 raw. Defaults to 2 (these corpora are synthesis notes). */
-  readonly tier?: 1 | 2 | 3;
+  /**
+   * Detail axis. Defaults to `synthesis` (these corpora are synthesis notes).
+   * Page altitude (L1/L2/L3) is *not* set here — the curator derives it from a
+   * page's `repos` scope, so nothing in this manifest pins it.
+   */
+  readonly kind?: RecordKind;
   /** Defaults to `canonical` — the seed corpora are the curated reference truth. */
   readonly trust?: "proposed" | "canonical";
   /** Repo(s) the doc is *about*. Replaces the corpus default when given. */
@@ -57,17 +62,14 @@ const CHILDREN_RESEARCH: SourceCorpus = {
   defaultRepo: "kry-user",
   docs: {
     "README.md": {
-      tier: 1,
       concepts: ["patient-user-link"],
       aliases: ["children research", "m:n migration", "user patient migration overview"],
     },
     "context.md": {
-      tier: 1,
       concepts: ["patient-user-link", "self-patient"],
       aliases: ["terminology", "user account vs patient"],
     },
     "glossary.md": {
-      tier: 1,
       concepts: ["patient-user-link", "care-recipient", "symptom-ids", "self-patient"],
       aliases: ["concept dictionary", "naming inversions", "symptom ids", "symptom identifiers"],
     },
@@ -215,12 +217,10 @@ const TEST_DATA_GENERATOR: SourceCorpus = {
   defaultRepo: "kry-test-data-generator",
   docs: {
     "README.md": {
-      tier: 1,
       capabilities: ["test-data-generation"],
       aliases: ["knowledge base"],
     },
     "system/services-inventory.md": {
-      tier: 1,
       capabilities: ["service-integration"],
       aliases: ["services inventory", "list of services", "what services exist"],
     },
