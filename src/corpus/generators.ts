@@ -23,22 +23,22 @@ export interface GeneratedFile {
 }
 
 /** Records sorted by id (creation order) — the canonical order every artifact uses. */
-function byId(records: readonly KnowledgeRecord[]): KnowledgeRecord[] {
+export function byId(records: readonly KnowledgeRecord[]): KnowledgeRecord[] {
   return [...records].sort((a, b) => a.frontmatter.id.localeCompare(b.frontmatter.id));
 }
 
 /** Distinct, sorted tag list — canonicalises display order regardless of author order. */
-function sortedUnique(values: readonly string[]): string[] {
+export function sortedUnique(values: readonly string[]): string[] {
   return [...new Set(values)].sort((a, b) => a.localeCompare(b));
 }
 
 /** Make a value safe to place inside a single markdown table cell. */
-function cell(value: string): string {
+export function cell(value: string): string {
   return value.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
 }
 
 /** Make a value safe to place on a single markdown line (collapse newlines). */
-function oneLine(value: string): string {
+export function oneLine(value: string): string {
   return value.replace(/\r?\n/g, " ").trim();
 }
 
@@ -205,7 +205,7 @@ export function generateArtifacts(
 
   for (const [repo, group] of sortedGroups(groupByField(live, (fm) => fm.repos))) {
     files.push({
-      path: `${CORPUS_LAYOUT.repoViews}/${viewFileName(repo)}`,
+      path: `${CORPUS_LAYOUT.repoViews}/${keyFileName(repo)}`,
       content: renderView("Repo", repo, group),
     });
   }
@@ -213,7 +213,7 @@ export function generateArtifacts(
     groupByField(live, (fm) => fm.concepts),
   )) {
     files.push({
-      path: `${CORPUS_LAYOUT.conceptViews}/${viewFileName(concept)}`,
+      path: `${CORPUS_LAYOUT.conceptViews}/${keyFileName(concept)}`,
       content: renderView("Concept", concept, group),
     });
   }
@@ -222,11 +222,12 @@ export function generateArtifacts(
 }
 
 /**
- * Filesystem-safe view filename for a grouping key. Concept slugs are already
- * kebab-case; repo names are simple identifiers in practice, but any character
- * outside `[A-Za-z0-9._-]` is replaced so the path is always safe and deterministic.
+ * Filesystem-safe markdown filename for a grouping key (repo, concept, capability).
+ * Concept/capability slugs are already kebab-case; repo names are simple identifiers
+ * in practice, but any character outside `[A-Za-z0-9._-]` is replaced so the path is
+ * always safe and deterministic. Shared with the structural curator's L2/L3 pages.
  */
-function viewFileName(key: string): string {
+export function keyFileName(key: string): string {
   const safe = key.replace(/[^A-Za-z0-9._-]/g, "_");
   return `${safe}${RECORD_EXT}`;
 }
