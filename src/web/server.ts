@@ -292,14 +292,10 @@ export function handleWeb(
   path: string,
   url: URL,
 ): void {
-  if ((req.method ?? "GET") !== "GET") {
-    res.setHeader("Allow", "GET");
-    sendHtml(res, 405, `<html><body><h1>Method not allowed</h1></body></html>`);
-    return;
-  }
-
-  // Fail closed: no ALB-issued OIDC identity → no access. The ALB would normally
-  // have redirected to the IdP already, so this only trips on misconfig/direct hit.
+  // Fail closed first: no ALB-issued OIDC identity → no access, whatever the
+  // method. The ALB would normally have redirected to the IdP already, so this
+  // only trips on misconfig/direct hit. Authenticate before applying the
+  // read-only (GET-only) restriction so an unauthenticated request always 401s.
   const identity = parseOidcData(req.headers["x-amzn-oidc-data"]);
   if (!identity) {
     res.setHeader("WWW-Authenticate", "OIDC");
@@ -311,6 +307,12 @@ export function handleWeb(
 <p>This UI is behind Entra OIDC. Authenticate through the load balancer to continue.</p>
 </body></html>`,
     );
+    return;
+  }
+
+  if ((req.method ?? "GET") !== "GET") {
+    res.setHeader("Allow", "GET");
+    sendHtml(res, 405, `<html><body><h1>Method not allowed</h1></body></html>`);
     return;
   }
 
@@ -374,7 +376,7 @@ export function handleWeb(
         return;
       }
       const lookup = model.byRepo(repo);
-      record("by-repo", repo, lookup.pointers.length > 0 || lookup.page !== null, lookup.pointers.length, lookup.pointers.map((p) => p.id));
+      record("by-repo", repo, lookup.pointers.length > 0 || lookup.page !== null, lookup.pointers.length + (lookup.page ? 1 : 0), lookup.pointers.map((p) => p.id));
       sendHtml(res, 200, renderReverse(identity, "repo", repo, lookup.pointers, lookup.page));
       return;
     }
@@ -396,7 +398,7 @@ export function handleWeb(
         return;
       }
       const lookup = model.byCapability(slug);
-      record("by-capability", slug, lookup.pointers.length > 0 || lookup.page !== null, lookup.pointers.length, lookup.pointers.map((p) => p.id));
+      record("by-capability", slug, lookup.pointers.length > 0 || lookup.page !== null, lookup.pointers.length + (lookup.page ? 1 : 0), lookup.pointers.map((p) => p.id));
       sendHtml(res, 200, renderReverse(identity, "capability", slug, lookup.pointers, lookup.page));
       return;
     }

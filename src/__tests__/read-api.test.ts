@@ -9,6 +9,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { createServer, newIndexState, type IndexState, type ReadModelHolder } from "../index.js";
 import { ReadModel } from "../read/ReadModel.js";
+import { UsageTelemetry } from "../telemetry/usage.js";
 import type { AppConfig } from "../config/app.js";
 import { AS_OF, FIXTURE_RECORDS, ID_FRESH_CANONICAL, ID_MULTI, ID_STALE_LIVE } from "./fixtures.js";
 
@@ -23,16 +24,23 @@ const config: AppConfig = {
 
 interface Server {
   baseUrl: string;
+  telemetry: UsageTelemetry;
   close: () => Promise<void>;
 }
 
-function start(state: IndexState, models: ReadModelHolder, cfg: AppConfig = config): Promise<Server> {
-  const server = createServer(cfg, state, models);
+function start(
+  state: IndexState,
+  models: ReadModelHolder,
+  cfg: AppConfig = config,
+  telemetry: UsageTelemetry = new UsageTelemetry(),
+): Promise<Server> {
+  const server = createServer(cfg, state, models, telemetry);
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const addr = server.address() as AddressInfo;
       resolve({
         baseUrl: `http://127.0.0.1:${addr.port}`,
+        telemetry,
         close: () => new Promise((res, rej) => server.close((e) => (e ? rej(e) : res()))),
       });
     });
@@ -203,6 +211,17 @@ describe("/api — REST mirror", () => {
   it("serves the read API through the ALB path prefix", async () => {
     const res = await fetch(`${ready.baseUrl}/api/knowledge-service/api/search?q=access`, { headers: authHeader });
     expect(res.status).toBe(200);
+  });
+
+  it("records a query→hit telemetry event for a REST read, counting a compiled page as a hit", async () => {
+    const before = ready.telemetry.events().length;
+    // kry-user has an L2 card, so the compiled page must be counted in `hits`.
+    await fetch(`${ready.baseUrl}/api/by-repo?repo=kry-user`, { headers: authHeader });
+    const events = ready.telemetry.events();
+    expect(events.length).toBe(before + 1);
+    const last = events.at(-1)!;
+    expect(last).toMatchObject({ surface: "rest", action: "by-repo", query: "kry-user", hit: true });
+    expect(last.hits).toBeGreaterThanOrEqual(1);
   });
 });
 

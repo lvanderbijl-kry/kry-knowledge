@@ -296,7 +296,7 @@ function handleApi(
         actor: MACHINE_ACTOR,
         query: repo,
         hit: lookup.pointers.length > 0 || lookup.page !== null,
-        hits: lookup.pointers.length,
+        hits: lookup.pointers.length + (lookup.page ? 1 : 0),
         recordIds: lookup.pointers.map((p) => p.id),
       });
       sendJson(res, 200, lookup);
@@ -334,7 +334,7 @@ function handleApi(
         actor: MACHINE_ACTOR,
         query: slug,
         hit: lookup.pointers.length > 0 || lookup.page !== null,
-        hits: lookup.pointers.length,
+        hits: lookup.pointers.length + (lookup.page ? 1 : 0),
         recordIds: lookup.pointers.map((p) => p.id),
       });
       sendJson(res, 200, lookup);
