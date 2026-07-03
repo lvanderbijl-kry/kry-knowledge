@@ -24,6 +24,7 @@ import {
   type KnowledgeRecord,
 } from "../corpus/schema.js";
 import { generateArtifacts, writeArtifacts, type GeneratedFile } from "../corpus/generators.js";
+import { curate, writeCompiled } from "../corpus/curator.js";
 import { Vocabulary } from "../corpus/Vocabulary.js";
 import { monotonicUlidFactory } from "../corpus/ulid.js";
 import { deriveSummary, deriveTitle } from "./frontmatter.js";
@@ -179,9 +180,16 @@ export function importRecords(opts: ImportOptions = {}): ImportResult {
  * Write imported records into a corpus directory under `root`: clears any previous
  * `records/` (import is a full re-seed, not an append) and writes one
  * `records/<id>.md` per record, then regenerates the derived artifacts (manifest,
- * reverse indexes, views). Returns the generated artifact files.
+ * reverse indexes, views) and recompiles the structural curator's tiered surface
+ * (L1/L2/L3). Returns the generated artifact files (compiled pages excluded — the
+ * curator owns those). `asOf` is the reference date TTL staleness is measured against;
+ * it defaults to today so a fresh seed reflects the clock.
  */
-export function writeCorpus(root: string, records: readonly KnowledgeRecord[]): GeneratedFile[] {
+export function writeCorpus(
+  root: string,
+  records: readonly KnowledgeRecord[],
+  asOf: string = new Date().toISOString().slice(0, 10),
+): GeneratedFile[] {
   const recordsDir = path.join(root, CORPUS_LAYOUT.records);
   fs.rmSync(recordsDir, { recursive: true, force: true });
   fs.mkdirSync(recordsDir, { recursive: true });
@@ -193,5 +201,6 @@ export function writeCorpus(root: string, records: readonly KnowledgeRecord[]): 
 
   const files = generateArtifacts(records);
   writeArtifacts(root, files);
+  writeCompiled(root, curate(records, { asOf }));
   return files;
 }
