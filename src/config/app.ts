@@ -30,6 +30,14 @@ export interface AppConfig {
   readonly commitHash: string;
   /** Corpus repo + local checkout the read path is built from. */
   readonly corpus: CorpusConfig;
+  /**
+   * Bearer token the machine-facing `/mcp` and `/api/*` routes validate against
+   * (docs/PLAN.md §6). Populated from the `mcp-bearer-token` SSM secret, surfaced
+   * as MCP_BEARER_TOKEN by the KRY_SECRETS bootstrap. Undefined when unset — the
+   * auth check fails **closed** in that case (no token can be presented that
+   * matches nothing), so the read API is never exposed unauthenticated by accident.
+   */
+  readonly mcpBearerToken?: string;
 }
 
 /** Return the value of a required env var, throwing if it is missing or empty. */
@@ -64,5 +72,7 @@ export function loadConfig(): AppConfig {
       // Empty/unset → undefined, so a public/local corpus clones without auth.
       token: process.env["GIT_TOKEN"] || undefined,
     },
+    // Empty/unset → undefined; the auth check treats that as "fail closed".
+    mcpBearerToken: process.env["MCP_BEARER_TOKEN"] || undefined,
   };
 }
