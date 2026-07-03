@@ -175,8 +175,10 @@ export function formatResult(result: SearchResult): string {
     // bm25 is negative (more negative = more relevant); normalise a rounded -0.00.
     const score = p.score === null ? null : p.score.toFixed(2).replace(/^-0\.00$/, "0.00");
     const rank = score === null ? "" : `  ·  bm25 ${score}`;
-    // `supersedes` is only non-null under --include-superseded (a superseding
-    // record); mark it so a history listing reads clearly.
+    // `supersedes` is non-null on any record that replaced an older one — this
+    // includes the live head of a chain shown in default search, not only
+    // superseded records surfaced under --include-superseded. Mark it either way
+    // so the lineage reads clearly.
     const supersedesTag = p.supersedes ? "  ·  supersedes " + p.supersedes : "";
     lines.push(`• ${p.title}  [${p.kind} · ${p.trust}]${rank}${supersedesTag}`);
     lines.push(`    ${p.summary}`);

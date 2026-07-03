@@ -250,14 +250,16 @@ export function search(
   const scoreExpr = useFts
     ? `bm25(records_fts, ${w.title}, ${w.summary}, ${w.body}, ${w.aliases})`
     : "NULL";
-  const rankExpr = useFts
-    ? `(${scoreExpr}) * (CASE WHEN r.trust = 'canonical' THEN ${CANONICAL_RANK_BOOST} ELSE 1 END)`
-    : "NULL";
-  const order = useFts ? "ORDER BY rank ASC, r.id ASC" : "ORDER BY r.id ASC";
+  // Order by the trust-boosted score. The `score` alias is computed once and
+  // reused here (SQLite resolves the alias in ORDER BY), so bm25 is not
+  // evaluated a second time per row just to rank.
+  const order = useFts
+    ? `ORDER BY score * (CASE WHEN r.trust = 'canonical' THEN ${CANONICAL_RANK_BOOST} ELSE 1 END) ASC, r.id ASC`
+    : "ORDER BY r.id ASC";
   const rowSql =
     `SELECT r.rowid AS rowid, r.id AS id, r.path AS path, r.title AS title, ` +
     `r.summary AS summary, r.kind AS kind, r.trust AS trust, r.supersedes AS supersedes, ` +
-    `${scoreExpr} AS score, ${rankExpr} AS rank ` +
+    `${scoreExpr} AS score ` +
     `${from} ${where} ${order} LIMIT ?`;
   const rows = db.prepare(rowSql).all(...params, limit) as unknown as CoreRow[];
 
