@@ -55,9 +55,11 @@ describe("health server — index ready", () => {
     expect(body.status).toBe("ok");
   });
 
-  it("returns 404 for an unknown path", async () => {
+  it("routes an unknown path to the OIDC-gated web UI (401 unauthenticated)", async () => {
+    // Non-API, non-health paths are now owned by the read-only human web UI
+    // (docs/PLAN.md §5), which fails closed without an ALB OIDC identity.
     const res = await fetch(`${baseUrl}/does-not-exist`);
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(401);
   });
 });
 

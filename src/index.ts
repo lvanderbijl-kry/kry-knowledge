@@ -7,8 +7,13 @@ import { RecordStore } from "./corpus/RecordStore.js";
 import { ReadModel, type ReadModelOptions } from "./read/ReadModel.js";
 import { isAuthorized } from "./http/auth.js";
 import { dispatchBody, PARSE_ERROR } from "./mcp/server.js";
+import { handleWeb } from "./web/server.js";
+import { UsageTelemetry } from "./telemetry/usage.js";
 import type { RecordKind } from "./corpus/schema.js";
 import type { SearchOptions } from "./search/query.js";
+
+/** Actor a machine-facing (bearer-authed) read is attributed to in telemetry. */
+const MACHINE_ACTOR = "agent";
 
 // The ALB registers this service under a path prefix and forwards the full
 // path. We strip it here so routes can be written as /, /_health, /mcp, … and
@@ -218,6 +223,7 @@ function handleApi(
   res: http.ServerResponse,
   config: AppConfig,
   model: ReadModel | undefined,
+  telemetry: UsageTelemetry,
   path: string,
   url: URL,
 ): void {
@@ -237,9 +243,21 @@ function handleApi(
 
   const params = url.searchParams;
   switch (path) {
-    case "/api/search":
-      sendJson(res, 200, model.search(params.get("q") ?? params.get("query") ?? "", restSearchOptions(url)));
+    case "/api/search": {
+      const query = params.get("q") ?? params.get("query") ?? "";
+      const result = model.search(query, restSearchOptions(url));
+      telemetry.record({
+        surface: "rest",
+        action: "search",
+        actor: MACHINE_ACTOR,
+        query,
+        hit: result.pointers.length > 0,
+        hits: result.pointers.length,
+        recordIds: result.pointers.map((p) => p.id),
+      });
+      sendJson(res, 200, result);
       return;
+    }
     case "/api/get": {
       const id = params.get("id") ?? undefined;
       const ref = params.get("path") ?? undefined;
@@ -247,7 +265,17 @@ function handleApi(
         sendJson(res, 400, { error: "supply exactly one of 'id' or 'path'" });
         return;
       }
-      const result = model.get((id ?? ref)!);
+      const key = (id ?? ref)!;
+      const result = model.get(key);
+      telemetry.record({
+        surface: "rest",
+        action: "get",
+        actor: MACHINE_ACTOR,
+        query: key,
+        hit: result !== undefined,
+        hits: result ? 1 : 0,
+        recordIds: result?.type === "record" ? [result.id] : [],
+      });
       if (!result) {
         sendJson(res, 404, { error: "not_found" });
         return;
@@ -261,7 +289,17 @@ function handleApi(
         sendJson(res, 400, { error: "'repo' is required" });
         return;
       }
-      sendJson(res, 200, model.byRepo(repo));
+      const lookup = model.byRepo(repo);
+      telemetry.record({
+        surface: "rest",
+        action: "by-repo",
+        actor: MACHINE_ACTOR,
+        query: repo,
+        hit: lookup.pointers.length > 0 || lookup.page !== null,
+        hits: lookup.pointers.length,
+        recordIds: lookup.pointers.map((p) => p.id),
+      });
+      sendJson(res, 200, lookup);
       return;
     }
     case "/api/by-concept": {
@@ -270,7 +308,17 @@ function handleApi(
         sendJson(res, 400, { error: "'slug' is required" });
         return;
       }
-      sendJson(res, 200, model.byConcept(slug));
+      const lookup = model.byConcept(slug);
+      telemetry.record({
+        surface: "rest",
+        action: "by-concept",
+        actor: MACHINE_ACTOR,
+        query: slug,
+        hit: lookup.pointers.length > 0,
+        hits: lookup.pointers.length,
+        recordIds: lookup.pointers.map((p) => p.id),
+      });
+      sendJson(res, 200, lookup);
       return;
     }
     case "/api/by-capability": {
@@ -279,7 +327,17 @@ function handleApi(
         sendJson(res, 400, { error: "'slug' is required" });
         return;
       }
-      sendJson(res, 200, model.byCapability(slug));
+      const lookup = model.byCapability(slug);
+      telemetry.record({
+        surface: "rest",
+        action: "by-capability",
+        actor: MACHINE_ACTOR,
+        query: slug,
+        hit: lookup.pointers.length > 0 || lookup.page !== null,
+        hits: lookup.pointers.length,
+        recordIds: lookup.pointers.map((p) => p.id),
+      });
+      sendJson(res, 200, lookup);
       return;
     }
     default:
@@ -292,6 +350,7 @@ export function createRequestHandler(
   config: AppConfig,
   indexState: IndexState,
   models: ReadModelHolder = {},
+  telemetry: UsageTelemetry = new UsageTelemetry(),
 ): http.RequestListener {
   return (req, res) => {
     const method = req.method ?? "GET";
@@ -337,11 +396,14 @@ export function createRequestHandler(
       return;
     }
     if (path === "/api" || path.startsWith("/api/")) {
-      handleApi(req, res, config, models.model, path, url);
+      handleApi(req, res, config, models.model, telemetry, path, url);
       return;
     }
 
-    sendJson(res, 404, { error: "not_found" });
+    // Everything else is the human web UI (docs/PLAN.md §5): the browsable,
+    // read-only surface behind ALB OIDC. handleWeb enforces the OIDC identity,
+    // answers 503 until the model is built, and 405s non-GET (the UI is read-only).
+    handleWeb(req, res, models.model, telemetry, path, url);
   };
 }
 
@@ -350,8 +412,9 @@ export function createServer(
   config: AppConfig,
   indexState: IndexState,
   models: ReadModelHolder = {},
+  telemetry: UsageTelemetry = new UsageTelemetry(),
 ): http.Server {
-  return http.createServer(createRequestHandler(config, indexState, models));
+  return http.createServer(createRequestHandler(config, indexState, models, telemetry));
 }
 
 /** Injectable seam so the boot build is testable without shelling out to git. */
@@ -407,7 +470,10 @@ async function main(): Promise<void> {
   // clone + index build (covered by the target group's health-check grace period).
   const indexState = newIndexState();
   const models: ReadModelHolder = {};
-  const server = createServer(config, indexState, models);
+  // One resident telemetry log, shared by the web UI and the REST read path so
+  // /stats aggregates every read regardless of transport.
+  const telemetry = new UsageTelemetry();
+  const server = createServer(config, indexState, models, telemetry);
   server.listen(config.port, () => {
     console.log(
       `[knowledge-service] listening on :${config.port} (commit ${config.commitHash})`,
