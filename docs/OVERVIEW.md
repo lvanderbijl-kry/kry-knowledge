@@ -1,7 +1,11 @@
 # Kry Knowledge Service — Conceptual Overview
 
 > A one-page map of *what* we're building and *how it behaves*, not how it's implemented.
-> For the full engineering plan see [`PLAN.md`](./PLAN.md); the authoritative design lives in epic **#1**.
+> This is the entry point to the full [documentation set](./README.md) — see
+> [architecture](./architecture.md), [data model](./data-model.md),
+> [retrieval & tiers](./retrieval-and-tiers.md), [lifecycle](./lifecycle.md),
+> [API & auth](./api-and-auth.md), [deployment](./deployment.md), and the [roadmap](./roadmap.md).
+> The authoritative design lives in epic **#1**.
 
 ## The problem
 
@@ -45,6 +49,14 @@ automatically from a record's scope; writers never pick a level.**
 
 Queries stay answerable along several axes: **by service** (→ L2), **by concept**, and **by
 capability/function** — over both search and the reverse indexes.
+
+**Records vs. pages — the common confusion.** There are always *many* record files per service (the
+append-only log is unbounded); the tiers above are the compiled **pages** on top of them. Altitude is
+decided by **scope, not size**: 1 repo → L2, multiple repos → L3. When an L2 card grows too big the
+curator flags it and suggests split seams (from the `concepts` tags); splitting it into three sub-pages
+produces **three L2 pages** (keyed `service/concept`) — it never creates a fourth tier or promotes
+anything to L3. There are only ever three levels. Full detail in
+[retrieval-and-tiers.md](./retrieval-and-tiers.md).
 
 ## How it behaves — add, query, remove
 
