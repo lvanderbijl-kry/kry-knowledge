@@ -102,8 +102,11 @@ one the write path would have rejected.
   it caught. Exit code `0` = clean, `1` = PII found, `2` = misuse.
 - **Remediating a flagged record:** open the named file, remove the email/phone from
   the named field (opaque author ids only; no contact details in prose or citations),
-  and re-commit. Run `npm run lint:pii <corpus-dir>` locally to confirm it's clean.
+  and re-commit. Run `npm run lint:pii -- <corpus-dir>` locally to confirm it's clean
+  (the `--` forwards the path to the script; without it `npm run` drops the argument).
 - **Wiring into the corpus repo's CI** (follow-up, not this service): add a step that
-  runs the linter against the corpus checkout root, e.g.
-  `npx --package knowledge-service lint:pii .` (or a vendored copy of `piiLint.ts`),
-  and gate merges on it. The linter defaults to `$KB_CORPUS` or the current directory.
+  runs the linter against the corpus checkout root. There is no published `bin`, so
+  invoke the entrypoint directly — after `npm run build`, run
+  `node dist/lint/piiLint.js <corpus-dir>`, or without a build step
+  `npx tsx src/lint/piiLint.ts <corpus-dir>` (or a vendored copy of `piiLint.ts`).
+  Gate merges on it. The linter defaults to `$KB_CORPUS` or the current directory.

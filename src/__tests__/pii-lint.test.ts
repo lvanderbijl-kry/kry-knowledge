@@ -295,6 +295,50 @@ describe("lintCorpusPii", () => {
     );
   });
 
+  it("scans a human-authored field that parsed to a schema-invalid YAML type", () => {
+    withCorpus(
+      (root) => {
+        // `author` as an array and `title` as a mapping are both valid YAML but
+        // violate the record schema. A plain `typeof === "string"` gate would skip
+        // them; the backstop must still descend into their string leaves.
+        writeRawRecord(
+          root,
+          "01J9Z6H8Q0X4K3M2N1P5R7T00A.md",
+          [
+            "---",
+            "id: 01J9Z6H8Q0X4K3M2N1P5R7T00A",
+            "title:",
+            "  text: Ping ops@kry.se",
+            "summary: Clean summary.",
+            "kind: evidence",
+            "trust: proposed",
+            "repos: [kry-user]",
+            "concepts: [self-patient]",
+            "capabilities: [access-control]",
+            "aliases: []",
+            "citations: []",
+            "author: [jane.doe@kry.se]",
+            "created: 2026-07-08",
+            "last_verified: 2026-07-08",
+            "---",
+            "Clean body.",
+            "",
+          ].join("\n"),
+        );
+      },
+      (root) => {
+        const result = lintCorpusPii(root);
+        expect(result.clean).toBe(false);
+        expect(result.findings).toEqual([
+          { file: "records/01J9Z6H8Q0X4K3M2N1P5R7T00A.md", field: "title.text", kind: "email" },
+          { file: "records/01J9Z6H8Q0X4K3M2N1P5R7T00A.md", field: "author[0]", kind: "email" },
+        ]);
+        expect(JSON.stringify(result)).not.toContain("jane.doe");
+        expect(JSON.stringify(result)).not.toContain("ops@kry.se");
+      },
+    );
+  });
+
   it("reports every offending record in a mixed corpus", () => {
     withCorpus(
       (root) => {

@@ -26,8 +26,10 @@
 // `capabilities`): they cannot carry free-form PII, and a git `snapshot_sha` can
 // contain a long decimal run that would trip the phone-number heuristic and fail a
 // clean corpus. A record whose frontmatter envelope or YAML is malformed is scanned
-// wholesale (raw text) rather than skipped, so a broken record can't smuggle PII
-// past the net.
+// wholesale (raw text) rather than skipped, and a human-authored field that parsed to
+// the *wrong* YAML type (e.g. `author: ["a@b.com"]`) is still scanned by descending
+// into its string leaves — so neither a broken nor a schema-invalid record can smuggle
+// PII past the net.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -52,6 +54,27 @@ export interface PiiLintResult {
   readonly clean: boolean;
   readonly filesScanned: number;
   readonly findings: readonly PiiLintFinding[];
+}
+
+/**
+ * Collect every string leaf reachable from `value` into `fields`, keyed by a
+ * report path built from `prefix` (e.g. `author`, `author[0]`, `title.text`). A
+ * human-authored field is scanned whatever YAML shape it takes — a scalar string,
+ * but also a *schema-invalid* array/object (`author: ["a@b.com"]`,
+ * `title: {text: "…@…"}`) — so a type-mismatched-but-parseable record can't smuggle
+ * PII past a plain `typeof === "string"` gate. Non-string scalars (numbers,
+ * booleans, null) carry no free-form PII and are ignored.
+ */
+function collectStrings(value: unknown, prefix: string, fields: Record<string, string>): void {
+  if (typeof value === "string") {
+    fields[prefix] = value;
+  } else if (Array.isArray(value)) {
+    value.forEach((item, i) => collectStrings(item, `${prefix}[${i}]`, fields));
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      collectStrings(nested, `${prefix}.${key}`, fields);
+    }
+  }
 }
 
 /**
@@ -87,21 +110,20 @@ function scannableFields(markdown: string): Record<string, string> {
 
   if (frontmatter !== null && typeof frontmatter === "object") {
     const record = frontmatter as Record<string, unknown>;
-    for (const key of ["title", "summary", "author"] as const) {
-      const value = record[key];
-      if (typeof value === "string") fields[key] = value;
+    // Scan each human-authored field whatever shape it parsed to, so a
+    // schema-invalid value (wrong YAML type) is still caught rather than skipped.
+    for (const key of ["title", "summary", "author", "aliases"] as const) {
+      collectStrings(record[key], key, fields);
     }
-    const { aliases, citations } = record;
-    if (Array.isArray(aliases)) {
-      aliases.forEach((alias, i) => {
-        if (typeof alias === "string") fields[`aliases[${i}]`] = alias;
-      });
-    }
+    const { citations } = record;
     if (Array.isArray(citations)) {
       citations.forEach((citation, i) => {
         if (citation !== null && typeof citation === "object") {
-          const { ref } = citation as Record<string, unknown>;
-          if (typeof ref === "string") fields[`citations[${i}].ref`] = ref;
+          collectStrings((citation as Record<string, unknown>).ref, `citations[${i}].ref`, fields);
+        } else {
+          // Schema-invalid citation entry (not an object) — scan it wholesale so a
+          // `citations: ["jane@…"]` can't slip past the ref-only extraction.
+          collectStrings(citation, `citations[${i}]`, fields);
         }
       });
     }
