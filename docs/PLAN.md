@@ -231,8 +231,8 @@ Each phase is independently shippable and has an acceptance check.
 
 ### Phase 5 — Adoption & measurement
 - A Claude Code **skill / agent instruction**: "check the knowledge service first; write back what you
-  learn." Wire it into the fleet's research agents (converge with the existing `kry-deep-research`
-  agent).
+  learn." Wire it into the fleet's research agents (converge with the existing `deep-research` skill and
+  `kry-research` migration agent as delegation + write-back targets).
 - Usage telemetry (query→hit rate, coverage) to quantify token savings. Add embeddings **only if**
   FTS + curated aliases demonstrably miss functional paraphrases.
 - **Accept:** telemetry shows real read traffic and write-back; a before/after token-cost comparison
