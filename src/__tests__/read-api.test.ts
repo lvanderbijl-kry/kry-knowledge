@@ -34,7 +34,7 @@ function start(
   cfg: AppConfig = config,
   telemetry: UsageTelemetry = new UsageTelemetry(),
 ): Promise<Server> {
-  const server = createServer(cfg, state, models, telemetry);
+  const server = createServer(cfg, state, models, {}, telemetry);
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const addr = server.address() as AddressInfo;

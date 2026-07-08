@@ -35,7 +35,7 @@ interface Server {
 
 function start(state: IndexState, models: ReadModelHolder): Promise<Server> {
   const telemetry = new UsageTelemetry();
-  const server = createServer(config, state, models, telemetry);
+  const server = createServer(config, state, models, {}, telemetry);
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const addr = server.address() as AddressInfo;

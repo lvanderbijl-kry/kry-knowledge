@@ -13,7 +13,7 @@
 //     `timingSafeEqual` so a caller can't recover the secret byte-by-byte from
 //     response-time differences.
 
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 /**
  * The `Bearer <token>` form, capturing the token. Case-insensitive scheme; the
@@ -43,4 +43,29 @@ export function isAuthorized(authorizationHeader: string | undefined, token: str
   const expected = Buffer.from(token, "utf8");
   if (presented.length !== expected.length) return false;
   return timingSafeEqual(presented, expected);
+}
+
+/**
+ * The opaque author principal for an authorized caller — the id a write is
+ * attributed to (docs/PLAN.md §5: attribution uses the token subject). Returns
+ * `undefined` for an unauthorized request (so a write can fail closed just like a
+ * read), and otherwise an `agent:<hash>` id derived from the shared bearer secret.
+ *
+ * Two properties the corpus depends on:
+ *   • **Opaque, never PII.** The principal is a truncated SHA-256 of the credential,
+ *     so it is a stable pseudonym — never an email — and satisfies the schema's
+ *     "author must not be email-shaped" rule.
+ *   • **Server-derived.** It comes from the authenticated credential, not from the
+ *     request body, so a caller cannot forge or inject an author.
+ *
+ * With a single shared bearer token every caller resolves to the same principal;
+ * per-agent attribution arrives if/when the token surface gains per-caller subjects.
+ */
+export function authorPrincipal(
+  authorizationHeader: string | undefined,
+  token: string | undefined,
+): string | undefined {
+  if (!isAuthorized(authorizationHeader, token)) return undefined;
+  const digest = createHash("sha256").update(token!, "utf8").digest("hex").slice(0, 16);
+  return `agent:${digest}`;
 }
