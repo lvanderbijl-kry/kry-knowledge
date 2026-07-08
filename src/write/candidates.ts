@@ -54,8 +54,9 @@ export interface DedupCandidate {
   /** bm25 relevance of the draft text against this record (lower = closer); `null` if unscored. */
   readonly score: number | null;
   /**
-   * Jaccard token overlap of the draft's `title + summary + body` against this
-   * candidate's, in `[0, 1]`. The primary sort key; `score` breaks ties.
+   * Jaccard token overlap of the draft against this candidate, in `[0, 1]`:
+   * `title + summary + body` on both sides when the draft supplies a body, else
+   * `title + summary` on both. The primary sort key; `score` breaks ties.
    */
   readonly similarity: number;
   /** Human-readable why-surfaced note: the overlapping tags and the similarity. */
@@ -126,7 +127,14 @@ export function findCandidates(
   // Over-fetch so the tag-overlap gate + re-rank below still yield up to `limit`.
   const result = model.search(text, { limit: Math.max(limit * 4, limit) });
 
-  const draftTokens = tokenize(`${query.title} ${query.summary} ${query.body ?? ""}`);
+  // Weigh bodies only when the draft supplies one, and then on both sides — else
+  // the draft (title+summary only) and a body-bearing candidate are compared over
+  // asymmetric token sets, which systematically shrinks Jaccard for candidates
+  // with longer bodies and can reorder the results.
+  const includeBody = Boolean(query.body);
+  const draftTokens = tokenize(
+    includeBody ? `${query.title} ${query.summary} ${query.body}` : `${query.title} ${query.summary}`,
+  );
 
   const candidates: DedupCandidate[] = [];
   for (const p of result.pointers) {
@@ -135,7 +143,9 @@ export function findCandidates(
     const sharedCaps = shared(p.capabilities, query.capabilities);
     if (sharedRepos.length + sharedConcepts.length + sharedCaps.length === 0) continue;
 
-    const candidateTokens = tokenize(`${p.title} ${p.summary} ${bodyOf(model, p.id)}`);
+    const candidateTokens = tokenize(
+      includeBody ? `${p.title} ${p.summary} ${bodyOf(model, p.id)}` : `${p.title} ${p.summary}`,
+    );
     const similarity = jaccard(draftTokens, candidateTokens);
 
     candidates.push({

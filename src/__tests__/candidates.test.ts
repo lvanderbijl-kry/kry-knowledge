@@ -170,4 +170,29 @@ describe("findCandidates — body-aware re-rank", () => {
       model.close();
     }
   });
+
+  // Regression: with no draft body, both sides must be scored on title+summary
+  // only. Otherwise the draft (title+summary) is compared against a candidate's
+  // title+summary+body over asymmetric token sets, systematically penalising the
+  // candidate with the longer body and reordering results.
+  it("does not penalise a longer-bodied candidate when the draft has no body", () => {
+    const short = record(ID_BODY_MATCH, { title: "rate limiting", summary: "gateway throttling", ...GATEWAY_TAGS }, "short body");
+    const long = record(
+      ID_WEAK,
+      { title: "rate limiting", summary: "gateway throttling", ...GATEWAY_TAGS },
+      "a considerably longer body with many additional unrelated tokens padding it out further",
+    );
+    const model = buildModel([short, long]);
+    try {
+      const { body: _omit, ...draftNoBody } = DRAFT;
+      const candidates = findCandidates(model, draftNoBody);
+      const shortSim = candidates.find((c) => c.id === ID_BODY_MATCH)?.similarity;
+      const longSim = candidates.find((c) => c.id === ID_WEAK)?.similarity;
+      // Identical title+summary to the draft ⇒ both score 1, body length ignored.
+      expect(shortSim).toBeCloseTo(1, 5);
+      expect(longSim).toBeCloseTo(1, 5);
+    } finally {
+      model.close();
+    }
+  });
 });
