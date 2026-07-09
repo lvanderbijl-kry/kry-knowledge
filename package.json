@@ -13,6 +13,7 @@
     "import": "NODE_OPTIONS=--experimental-sqlite tsx src/cli/import.ts",
     "eval": "NODE_OPTIONS=--experimental-sqlite tsx src/cli/eval.ts",
     "typecheck": "tsc --noEmit",
+    "lint:pii": "tsx src/lint/piiLint.ts",
     "test": "NODE_OPTIONS=--experimental-sqlite vitest run",
     "test:watch": "NODE_OPTIONS=--experimental-sqlite vitest"
   },

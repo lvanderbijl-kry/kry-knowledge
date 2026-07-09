@@ -79,5 +79,34 @@ The curator derives altitude from `repos` scope at compile time (1 repo → L2, 
 
 - **Opaque authors by construction** (above).
 - **Write-time regex** rejects email/phone shapes in content.
-- **Corpus-repo CI linter** as a backstop (issue #28).
+- **Corpus-repo CI linter** as a backstop (issue #28) — see below.
 - No name-NER — only dev names could appear and the urgency is low.
+
+### PII CI linter (corpus-repo backstop)
+
+`npm run lint:pii` (`src/lint/piiLint.ts`) re-scans **every committed record** for
+email addresses and phone numbers, catching anything that bypasses the write-time
+gate — a hand-edited direct commit, a record the curator emitted, or imported seed
+data. It reuses `detectPii` from the write path, so a record CI rejects is exactly
+one the write path would have rejected.
+
+- **What it scans:** the record `body` and the human-authored frontmatter fields
+  `title`, `summary`, `aliases`, `author`, and each citation `ref`. Scanning
+  `author` enforces the opaque-author rule; scanning citation `ref`s enforces "no
+  author handles in citations". Machine fields (`id`, `snapshot_sha`, dates,
+  `supersedes`) and controlled-vocab slugs (`repos`/`concepts`/`capabilities`) are
+  deliberately not scanned — they can't carry free-form PII, and a git `snapshot_sha`
+  could otherwise trip the phone-number heuristic and fail a clean corpus.
+- **Reporting is PII-safe:** a failure names the offending **file + field + kind**
+  (`email` / `phone-number`), never the matched value, so a CI log can't leak what
+  it caught. Exit code `0` = clean, `1` = PII found, `2` = misuse.
+- **Remediating a flagged record:** open the named file, remove the email/phone from
+  the named field (opaque author ids only; no contact details in prose or citations),
+  and re-commit. Run `npm run lint:pii -- <corpus-dir>` locally to confirm it's clean
+  (the `--` forwards the path to the script; without it `npm run` drops the argument).
+- **Wiring into the corpus repo's CI** (follow-up, not this service): add a step that
+  runs the linter against the corpus checkout root. There is no published `bin`, so
+  invoke the entrypoint directly — after `npm run build`, run
+  `node dist/lint/piiLint.js <corpus-dir>`, or without a build step
+  `npx tsx src/lint/piiLint.ts <corpus-dir>` (or a vendored copy of `piiLint.ts`).
+  Gate merges on it. The linter defaults to `$KB_CORPUS` or the current directory.
