@@ -162,6 +162,33 @@ describe("findCandidates — body-aware re-rank", () => {
     }
   });
 
+  // Regression: the re-rank tokenizer must treat a snake_case identifier as one
+  // token, the same way the search index does (`toMatchExpression`). A candidate
+  // that shares the exact identifier `token_bucket` must therefore out-rank one
+  // that only mentions the split words `token bucket`. If `tokenize` dropped the
+  // underscore both bodies would reduce to {token, bucket} and tie.
+  it("keeps snake_case identifiers intact, matching the search tokenizer", () => {
+    const draft: CandidateQuery = {
+      title: "rate limiting",
+      summary: "gateway throttling",
+      body: "token_bucket",
+      ...GATEWAY_TAGS,
+    };
+    const exact = record(ID_BODY_MATCH, { title: "rate limiting", summary: "gateway throttling", ...GATEWAY_TAGS }, "token_bucket");
+    const split = record(ID_WEAK, { title: "rate limiting", summary: "gateway throttling", ...GATEWAY_TAGS }, "token bucket");
+    const model = buildModel([exact, split]);
+    try {
+      const candidates = findCandidates(model, draft);
+      const exactSim = candidates.find((c) => c.id === ID_BODY_MATCH)?.similarity;
+      const splitSim = candidates.find((c) => c.id === ID_WEAK)?.similarity;
+      expect(exactSim).toBeCloseTo(1, 5);
+      expect(exactSim!).toBeGreaterThan(splitSim!);
+      expect(candidates[0]?.id).toBe(ID_BODY_MATCH);
+    } finally {
+      model.close();
+    }
+  });
+
   it("returns nothing when the corpus is empty", () => {
     const model = buildModel([]);
     try {

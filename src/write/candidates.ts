@@ -72,9 +72,14 @@ function shared(a: readonly string[], b: readonly string[]): string[] {
   return a.filter((value) => set.has(value));
 }
 
-/** Lowercased word-token set of `text` (letters/digits runs; punctuation dropped). */
+/**
+ * Lowercased word-token set of `text`. Matches the search index's tokenization
+ * (`toMatchExpression` in `../search/query.ts`) exactly — letters/digits **and
+ * underscore** form a token — so the re-rank splits snake_case identifiers (e.g.
+ * `token_bucket`) the same way retrieval did; other punctuation is dropped.
+ */
 function tokenize(text: string): Set<string> {
-  return new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  return new Set(text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []);
 }
 
 /** Jaccard similarity of two token sets: |A ∩ B| / |A ∪ B|, `0` when both empty. */
