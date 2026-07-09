@@ -339,6 +339,51 @@ describe("lintCorpusPii", () => {
     );
   });
 
+  it("falls back to raw text when the top-level frontmatter parses to a scalar", () => {
+    withCorpus(
+      (root) => {
+        // Valid YAML, but the whole frontmatter block is a bare scalar — there's no
+        // `record["title"]` etc. to extract, so the fallback must scan it wholesale.
+        writeRawRecord(
+          root,
+          "01J9Z6H8Q0X4K3M2N1P5R7T00A.md",
+          ["---", "just a note, contact jane.doe@kry.se for details", "---", "Clean body.", ""].join("\n"),
+        );
+      },
+      (root) => {
+        const result = lintCorpusPii(root);
+        expect(result.clean).toBe(false);
+        expect(result.findings).toEqual([
+          { file: "records/01J9Z6H8Q0X4K3M2N1P5R7T00A.md", field: "frontmatter", kind: "email" },
+        ]);
+        expect(JSON.stringify(result)).not.toContain("jane.doe");
+      },
+    );
+  });
+
+  it("falls back to raw text when the top-level frontmatter parses to an array", () => {
+    withCorpus(
+      (root) => {
+        // Valid YAML, but the top-level value is a list, not a mapping — `typeof []
+        // === "object"` would otherwise sneak past the mapping check with every
+        // `record[key]` lookup silently `undefined`.
+        writeRawRecord(
+          root,
+          "01J9Z6H8Q0X4K3M2N1P5R7T00A.md",
+          ["---", "- jane.doe@kry.se", "- some other item", "---", "Clean body.", ""].join("\n"),
+        );
+      },
+      (root) => {
+        const result = lintCorpusPii(root);
+        expect(result.clean).toBe(false);
+        expect(result.findings).toEqual([
+          { file: "records/01J9Z6H8Q0X4K3M2N1P5R7T00A.md", field: "frontmatter", kind: "email" },
+        ]);
+        expect(JSON.stringify(result)).not.toContain("jane.doe");
+      },
+    );
+  });
+
   it("reports every offending record in a mixed corpus", () => {
     withCorpus(
       (root) => {
