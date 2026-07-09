@@ -3,7 +3,8 @@
 // re-rank is exercised deterministically:
 //   • a near-duplicate whose overlap lives in the *body* is retrieved on a shared
 //     tag/keyword and — once the body is weighed — ranked above a record that is a
-//     closer match on title+summary alone (the pre-#12 signal would have missed it);
+//     closer match on title+summary alone (a naive title+summary-only signal would
+//     have missed it);
 //   • a genuinely distinct draft surfaces nothing;
 //   • the tag-overlap gate still excludes a text-only hit that shares no tag;
 //   • every candidate carries a `similarity` in [0,1] and reports it in `reason`.
@@ -82,8 +83,9 @@ function buildModel(records: readonly KnowledgeRecord[]): ReadModel {
   return ReadModel.build(records, { asOf: AS_OF });
 }
 
-// Local reference implementation of the title+summary-only signal, to prove the
-// pre-#12 heuristic would have ranked the wrong record first.
+// A naive title+summary-only signal (no body, no bm25 retrieval) — used below to
+// show it would have ranked the wrong record first, unlike the actual body-aware
+// re-rank in `findCandidates`.
 function titleSummaryJaccard(a: string, b: string): number {
   const ta = new Set(a.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
   const tb = new Set(b.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
@@ -114,8 +116,8 @@ describe("findCandidates — body-aware re-rank", () => {
       expect(candidates[0]?.id).toBe(ID_BODY_MATCH);
       expect(bodyMatch!.similarity).toBeGreaterThan(weak!.similarity);
 
-      // …whereas title+summary alone (the pre-#12 signal) would have ranked the
-      // weaker record first — so the body-level overlap is what caught it.
+      // …whereas a naive title+summary-only signal would have ranked the weaker
+      // record first — so the body-level overlap is what caught it.
       const draftTS = `${DRAFT.title} ${DRAFT.summary}`;
       const weakTS = titleSummaryJaccard(draftTS, `${WEAK.frontmatter.title} ${WEAK.frontmatter.summary}`);
       const bodyMatchTS = titleSummaryJaccard(
