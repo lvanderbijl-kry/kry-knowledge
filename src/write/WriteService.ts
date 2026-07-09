@@ -250,6 +250,7 @@ export class WriteService {
       ? findCandidates(this.models.model, {
           title: input.title,
           summary: input.summary,
+          body: input.body,
           repos: parsed.data.repos,
           concepts: parsed.data.concepts,
           capabilities: parsed.data.capabilities,

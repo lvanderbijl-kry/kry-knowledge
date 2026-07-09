@@ -238,6 +238,46 @@ describe("WriteService.write — dedup candidates", () => {
     );
     expect(result.candidates).toEqual([]);
   });
+
+  it("surfaces a candidate whose overlap is only in the body (issue #54: WriteService threads input.body into findCandidates)", async () => {
+    const { writer } = await makeWriter("writer-a");
+
+    // Title/summary carry no shared vocabulary with the draft below — only the
+    // body does ("parcel scanned at the depot").
+    const existing = await writer.write(
+      draft({
+        title: "Refund timing edge cases",
+        summary: "Edge cases around when a refund is issued.",
+        body: "The courier confirms the parcel was scanned at the depot before the refund is issued.\n",
+        repos: ["kry-billing"],
+        concepts: ["care-facilities"],
+        capabilities: ["payments"],
+      }),
+      { author: AUTHOR },
+    );
+
+    // Title/summary here are just the body-only vocabulary shared with `existing`
+    // ("parcel scanned at depot") — retrieval only sees title+summary, so this is
+    // what makes the candidate discoverable at all. Its body then shares
+    // substantially more with `existing`'s body. Were WriteService not passing
+    // `input.body` through, the re-rank would score title+summary only and this
+    // pair would come back with `similarity: 0`.
+    const result = await writer.write(
+      draft({
+        title: "Parcel scanned at depot",
+        summary: "Parcel scanned at depot",
+        body: "Confirmation that the parcel was scanned at the depot happens before any refund is issued.\n",
+        repos: ["kry-billing"],
+        concepts: ["care-facilities"],
+        capabilities: ["payments"],
+      }),
+      { author: AUTHOR },
+    );
+
+    const candidate = result.candidates.find((c) => c.id === existing.id);
+    expect(candidate).toBeDefined();
+    expect(candidate!.similarity).toBeGreaterThan(0);
+  });
 });
 
 describe("WriteService.write — concurrent writers (pull-rebase-retry)", () => {
