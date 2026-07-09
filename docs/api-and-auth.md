@@ -9,8 +9,9 @@ The primary consumer is an **LLM agent** (the Claude Code fleet), via a two-tier
 the **`kry-knowledge-service-client`** skill — thin, in-context, unified read+write, and the canonical
 owner of hit ranking, citation format, and the scope/PII write gate — and the **`kry-research`**
 subagent, which embeds the client's guidance and runs in its own isolated context so heavier
-investigation never touches the caller. Both follow the same loop: **check the knowledge service first
-→ fall back to the cheapest authoritative source by LLM judgement → write back what it learns**
+investigation never touches the caller. The client **checks the knowledge service first** and, when
+coverage is insufficient, escalates to `kry-research`; only `kry-research` runs the full fallback
+ladder — **the cheapest authoritative external source by LLM judgement → write back what it learns**
 (scope-gated). `kry-research` is a leaf: it sits alongside `kry-migration-research` (the Vert.x→Spring
 migration analyst) and the generic `deep-research` skill, and only *recommends* handing off to them —
 it never spawns them.
