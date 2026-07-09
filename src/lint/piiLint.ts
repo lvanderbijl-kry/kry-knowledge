@@ -81,8 +81,9 @@ function collectStrings(value: unknown, prefix: string, fields: Record<string, s
  * Pull the scannable free-text fields out of a single record's markdown, keyed by
  * a human-readable field name for reporting. Reuses the record parser's
  * {@link splitFrontmatter} and the same YAML parser the store uses, so this never
- * re-implements the envelope format. A malformed envelope/YAML falls back to
- * scanning the raw text so a broken record is never silently skipped.
+ * re-implements the envelope format. A malformed envelope/YAML, or YAML that parses
+ * to a non-mapping top-level value (a bare scalar or a list), falls back to scanning
+ * the raw text so a broken or schema-invalid record is never silently skipped.
  */
 function scannableFields(markdown: string): Record<string, string> {
   const fields: Record<string, string> = {};
@@ -108,7 +109,7 @@ function scannableFields(markdown: string): Record<string, string> {
     return fields;
   }
 
-  if (frontmatter !== null && typeof frontmatter === "object") {
+  if (frontmatter !== null && typeof frontmatter === "object" && !Array.isArray(frontmatter)) {
     const record = frontmatter as Record<string, unknown>;
     // Scan each human-authored field whatever shape it parsed to, so a
     // schema-invalid value (wrong YAML type) is still caught rather than skipped.
@@ -127,6 +128,11 @@ function scannableFields(markdown: string): Record<string, string> {
         }
       });
     }
+  } else {
+    // Top-level frontmatter parsed but isn't a mapping (a bare scalar or a YAML
+    // list) — there's no per-field structure to extract, so scan the raw text
+    // wholesale, same as the malformed-YAML fallback above.
+    fields.frontmatter = raw;
   }
 
   return fields;
