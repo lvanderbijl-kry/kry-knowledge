@@ -85,9 +85,12 @@ function tokenize(text: string): Set<string> {
 /** Jaccard similarity of two token sets: |A ∩ B| / |A ∪ B|, `0` when both empty. */
 function jaccard(a: Set<string>, b: Set<string>): number {
   if (a.size === 0 && b.size === 0) return 0;
+  const aIsSmaller = a.size <= b.size;
+  const smaller = aIsSmaller ? a : b;
+  const larger = aIsSmaller ? b : a;
   let intersection = 0;
-  for (const token of a) {
-    if (b.has(token)) intersection += 1;
+  for (const token of smaller) {
+    if (larger.has(token)) intersection += 1;
   }
   const union = a.size + b.size - intersection;
   return union === 0 ? 0 : intersection / union;
