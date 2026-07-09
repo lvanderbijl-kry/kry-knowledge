@@ -12,7 +12,7 @@ approved / PR-ready on feature branches, not necessarily merged to `main`.
 | **1 — Corpus format + search (local)** | Schema, controlled vocab, generators, SQLite FTS — as a local CLI; seed **both** reference corpora | Broad + narrow + reverse + cross-domain queries resolve to the right pages. **Go/no-go on retrieval quality.** |
 | **2 — Read path in the service** | Boot (SSM → clone → index); `knowledge_search` / `knowledge_get` / reverse lookups over MCP + REST + read-only UI | An agent answers a broad and a narrow question end-to-end via MCP, reading no source |
 | **3 — Write path (multi-user)** | `knowledge_write`: validate → snapshot → dedup → recompile → commit+push; attribution; promotion path | Two concurrent writes from different agents both land with no conflict; a near-dup returns a merge suggestion |
-| **4 — Freshness + adoption** | Citation drift checker; `kry-code-research` skill; web UI + usage telemetry | Editing a cited line flips a claim to "needs reverification"; telemetry shows real read + write-back traffic |
+| **4 — Freshness + adoption** | Citation drift checker; `kry-knowledge-service-client` skill + `kry-research` agent (epic #47); web UI + usage telemetry | Editing a cited line flips a claim to "needs reverification"; telemetry shows real read + write-back traffic |
 
 > The go/no-go (Phase 1 / chunk C7) returned **GO**: plain FTS over 42 seed records resolved 12/12
 > broad/narrow/reverse/cross-domain questions with **no LLM** in the query path.
@@ -38,7 +38,7 @@ approved / PR-ready on feature branches, not necessarily merged to `main`.
 | C19 — PII CI linter (corpus-repo backstop) | #28 | 3 | ⏳ planned |
 | C12 — Citation freshness (optional; TTL is primary) | #13 | 4 | ⏳ planned |
 | C13 — Read-only web UI + usage telemetry | #14 | 4 | ⏳ planned |
-| C14 — `kry-code-research` skill + write guidance + docs | #15 | 4 | ⏳ planned |
+| C14 — ~~`kry-code-research` skill~~ superseded by epic #47's `kry-knowledge-service-client` skill + `kry-research` agent | #15 → #47 | 4 | ✅ superseded |
 | C18 — `curate-knowledge` skill (LLM prose curator) | #29 | — | 🔒 **deferred, evidence-gated** |
 
 ## Deferred / gated work
