@@ -94,4 +94,6 @@ Instead:
   emails/phone numbers out.
 
 **Delivery:** a shared MCP endpoint (plus a read-only web UI) that any Claude Code agent in any repo
-can query and write back to, via a new `kry-code-research` skill.
+can query and write back to, via the `kry-knowledge-service-client` skill (thin, in-context read+write)
+and the `kry-research` subagent (isolated-context investigator that embeds the client's guidance) —
+see [api-and-auth.md](./api-and-auth.md) for the split (epic #47).

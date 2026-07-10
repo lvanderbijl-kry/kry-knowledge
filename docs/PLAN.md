@@ -230,9 +230,15 @@ Each phase is independently shippable and has an acceptance check.
 - **Accept:** editing a cited line in a source repo flips the claim to "needs reverification".
 
 ### Phase 5 — Adoption & measurement
-- A Claude Code **skill / agent instruction**: "check the knowledge service first; write back what you
-  learn." Wire it into the fleet's research agents (converge with the existing `deep-research` skill and
-  `kry-research` migration agent as delegation + write-back targets).
+- A two-tier consumer front door, split along cheap-in-context vs heavy-isolated:
+  - **`kry-knowledge-service-client`** — a thin skill (in-context): unified read+write over the
+    service; canonical owner of the record schema, hit ranking, citation format, and the scope/PII
+    write gate. Always emits a provenance/degradation banner.
+  - **`kry-research`** — a subagent (isolated context): general investigator over 5 internal sources
+    (KB first, then GitHub code search, local repos, Datadog, MySQL test envs), embedding the client's
+    read/write guidance and doing its own KB write-back. It's a leaf — it *recommends* but never
+    spawns handoffs to its siblings `kry-migration-research` (the Vert.x→Spring migration analyst) and
+    `deep-research` (generic web research).
 - Usage telemetry (query→hit rate, coverage) to quantify token savings. Add embeddings **only if**
   FTS + curated aliases demonstrably miss functional paraphrases.
 - **Accept:** telemetry shows real read traffic and write-back; a before/after token-cost comparison
