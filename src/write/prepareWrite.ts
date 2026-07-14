@@ -37,6 +37,13 @@ export type { DedupCandidate };
 /** An email-shaped value — an author must never be one (mirrors schema.ts). */
 const EMAIL_SHAPED = /[^@\s]+@[^@\s]+\.[^@\s]+/;
 
+/**
+ * Shared across calls that don't inject their own `opts.ulid`, so back-to-back
+ * writes in the same process stay strictly increasing within a millisecond
+ * instead of each starting a fresh monotonic sequence from scratch.
+ */
+const defaultUlidFactory: UlidFactory = monotonicUlidFactory();
+
 /** Raised for a write failure that is the *caller's* fault (→ 400 / CLI exit 1). */
 export class WriteValidationError extends Error {
   constructor(message: string) {
@@ -134,7 +141,7 @@ export function prepareWrite(
 
   // 3. Assemble the frontmatter with server-owned id/dates/trust and snapshotted
   //    citations, then validate structurally + against the vocabulary.
-  const nextId = opts.ulid ?? monotonicUlidFactory();
+  const nextId = opts.ulid ?? defaultUlidFactory;
   const now = opts.now ?? (() => new Date());
   const id = nextId();
   const today = toIsoDate(now());

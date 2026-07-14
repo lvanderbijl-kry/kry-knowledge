@@ -137,9 +137,21 @@ function splitValues(value: string): string[] {
     .filter((part) => part.length > 0);
 }
 
-/** `git add -A && git commit` in `corpus`, under the service's non-PII identity. Never pushes. */
+/**
+ * `git add -A && git commit` in `corpus`, under the service's non-PII identity.
+ * Never pushes. A no-op (not an error) when there's nothing staged — recompile
+ * is deterministic, so re-running `--commit` against an unchanged corpus is a
+ * valid, idempotent call rather than a failure.
+ */
 function commitLocal(corpus: string, message: string): void {
   execFileSync("git", ["add", "-A"], { cwd: corpus, stdio: "pipe" });
+  const staged = execFileSync("git", ["diff", "--cached", "--name-only"], {
+    cwd: corpus,
+    encoding: "utf8",
+  });
+  if (staged.trim().length === 0) {
+    return;
+  }
   execFileSync(
     "git",
     [
