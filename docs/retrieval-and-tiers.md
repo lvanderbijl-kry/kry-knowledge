@@ -36,14 +36,19 @@ Because altitude is *scope*, it is **not** a granularity ladder. A more detailed
 
 This is the most common follow-up, so it's worth stating precisely.
 
-1. The deterministic curator **does not split pages itself** — it stays dumb and byte-reproducible on
-   purpose.
+1. The deterministic curator **does not split pages on size alone** — it stays dumb and
+   byte-reproducible on purpose.
 2. When a compiled page crosses a size threshold (~120 lines), the curator **flags it in the L1
    index** as oversized and **records suggested split seams**, derived from the `concepts` tags on the
    contributing records (e.g. `kry-user` seams into `patient-user-link`, `access-control`,
    `self-patient`).
-3. **Acting** on that flag — actually producing the sub-pages — is the job of the deferred LLM
-   `curate-knowledge` skill (issue #29), **not built yet**.
+3. **Acting** on that flag is a two-step, records-only handoff (epic #63):
+   - The (deferred) LLM `curate-knowledge` skill reads a flagged page and writes one **concept-scoped
+     `synthesis` record** per suggested seam — a digest whose `repos` names the one service and whose
+     `concepts` names exactly that one concept.
+   - The deterministic curator (chunk S2, issue #65) reacts to that signal mechanically: once a
+     service's live records carry **two or more** concept-scoped synthesis records, it compiles
+     `service/concept` sub-pages instead of one service page — see below.
 
 ### When `kry-user` splits into three, what are they?
 
@@ -53,17 +58,20 @@ This is the most common follow-up, so it's worth stating precisely.
   **not** promoted to L3 (L3 means multi-repo).
 - What changes is the **page key**: instead of one page keyed `kry-user`, you get three keyed
   `kry-user + concept` (e.g. `kry-user/patient-user-link`, `kry-user/access-control`,
-  `kry-user/self-patient`).
-- The original page is **not edited or migrated** — pages are compiled artifacts. The curator simply
-  stops emitting one `kry-user` page and starts emitting three; the **L1 index** now shows three
-  `kry-user` rows instead of one. The records underneath don't move. Revert the split → it recompiles
-  back to one page.
+  `kry-user/self-patient`). Every live record for the service fans out to each sub-page its `concepts`
+  tags match (a record with no concepts has no sub-page to join).
+- The **parent page** — still at `kry-user`'s original path — is rewritten as a **wikilinked index**
+  listing the three sub-pages, rather than a records digest. The **L1 index** shows three `kry-user/*`
+  rows (one per sub-page); the parent index itself carries no row of its own. The records underneath
+  don't move. Revert the split (drop back below two concept-scoped synthesis records) → it recompiles
+  back to one page, byte-identical to before the split.
 
 So splitting adds **more L2 pages**; it never creates a fourth tier and never pushes anything to L3.
 
-> **Locked vs. not:** the *altitude = scope* invariant is locked in the design. The exact split
-> page-key scheme (`service/concept`) is described by the deferred `curate-knowledge` chunk, so it
-> isn't fixed in code yet.
+> **Locked:** the *altitude = scope* invariant, and the `service/concept` split page-key scheme, are
+> both fixed in code (`corpus/curator.ts`, chunk S2). What's still deferred is the *decision* to
+> split — that's the LLM `curate-knowledge` skill's call, expressed as the concept-scoped synthesis
+> records described above.
 
 ## Query axes
 

@@ -11,14 +11,26 @@
 //
 //   • L1 — the index: one scannable row per compiled page, carrying staleness and
 //     size-split flags so a reader can triage without opening a page.
-//   • L2 — one card per *service*, from records whose `repos` names a single repo.
+//   • L2 — one card per *service*, from records whose `repos` names a single repo. A
+//     service whose live records carry ≥2 concept-scoped `synthesis` records (the
+//     LLM curator's chunk K4 output — see epic #63) splits within-tier into one
+//     `service/concept` sub-page per concept, with the parent's page rewritten as a
+//     wikilinked index over them. See "split-acting" below.
 //   • L3 — one trace per *cross-cutting feature* (capability), from records whose
 //     `repos` spans multiple services.
 //
 // Altitude is **curator-assigned** from a record's `repos` scope — records never set
-// it (that is the `kind` axis, which is orthogonal). TTL staleness and split flags are
-// *flagged only*: acting on a split (rewriting prose along the suggested seams) is the
-// deferred, LLM-backed `curate-knowledge` skill's job, not this module's.
+// it (that is the `kind` axis, which is orthogonal).
+//
+// Split-flagging vs. split-acting — two distinct mechanisms:
+//   • Flagging is mechanical and always on: an over-threshold page gets a
+//     suggested-seams note in the L1 index, derived purely from its records'
+//     `concepts` tags. The curator never splits on size alone.
+//   • Acting on a flag — actually compiling `service/concept` sub-pages plus a
+//     wikilinked parent index — only happens once the records-only, LLM-backed
+//     `curate-knowledge` skill has written concept-scoped `synthesis` records along
+//     those seams (deferred; see epic #63, chunk K4). This module reacts to that
+//     signal in the live record set; it does not decide when to split on its own.
 
 import fs from "node:fs";
 import nodePath from "node:path";
@@ -86,7 +98,10 @@ function resolveConfig(config: CuratorConfig): ResolvedConfig {
 /** A single compiled page plus the derived metadata surfaced in the L1 index. */
 export interface CompiledPage {
   readonly altitude: Altitude;
-  /** The grouping key: the service repo (L2) or the capability/feature (L3). */
+  /**
+   * The grouping key: the service repo (L2 — or `service/concept` once that service
+   * has split), or the capability/feature (L3).
+   */
   readonly key: string;
   /** Corpus-relative POSIX path this page is written to. */
   readonly path: string;
@@ -136,14 +151,14 @@ function countLines(content: string): number {
 
 // ── bucketing ─────────────────────────────────────────────────────────────────
 
-function push(groups: Map<string, KnowledgeRecord[]>, key: string, record: KnowledgeRecord): void {
+function push<T>(groups: Map<string, T[]>, key: string, value: T): void {
   const bucket = groups.get(key);
-  if (bucket) bucket.push(record);
-  else groups.set(key, [record]);
+  if (bucket) bucket.push(value);
+  else groups.set(key, [value]);
 }
 
-/** Sorted `[key, records]` pairs — deterministic iteration over a bucket map. */
-function sortedEntries(groups: Map<string, KnowledgeRecord[]>): Array<[string, KnowledgeRecord[]]> {
+/** Sorted `[key, value]` pairs — deterministic iteration over any bucket map. */
+function sortedEntries<T>(groups: Map<string, T[]>): Array<[string, T[]]> {
   return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
 }
 
@@ -173,6 +188,47 @@ function bucketRecords(
     }
   }
   return { l2, l3 };
+}
+
+// ── split-acting (service/concept sub-pages) ───────────────────────────────────
+
+/**
+ * Distinct concepts named by a service's live records carry too little signal on
+ * their own — a page split needs more than one seam to separate along. Below this,
+ * a single concept-scoped digest is compiled as a normal, unsplit L2 page.
+ */
+const MIN_SPLIT_CONCEPTS = 2;
+
+/**
+ * A record the (deferred) LLM curator writes to enact a split (epic #63, chunk K4):
+ * a `synthesis` digest scoped to exactly one concept. This is deliberately narrower
+ * than "has a `concepts` tag" — an ordinary single-concept record is common and must
+ * not, on its own, trigger a split (see {@link MIN_SPLIT_CONCEPTS}).
+ */
+function isConceptScopedSynthesis(record: KnowledgeRecord): boolean {
+  return record.frontmatter.kind === "synthesis" && record.frontmatter.concepts.length === 1;
+}
+
+/** Distinct concepts a service's concept-scoped synthesis records name. */
+function splitConcepts(group: readonly KnowledgeRecord[]): string[] {
+  return sortedUnique(group.filter(isConceptScopedSynthesis).map((r) => r.frontmatter.concepts[0]));
+}
+
+/**
+ * Fan a splitting service's *entire* live record group out over `concepts` (mirrors
+ * the L3 fan-out over `capabilities`): every record — not just the concept-scoped
+ * synthesis ones that triggered the split — contributes to each concept sub-page it
+ * tags. A record with no concepts has no sub-page to join and drops out of L2 for as
+ * long as its service stays split.
+ */
+function fanOutByConcept(group: readonly KnowledgeRecord[]): Map<string, KnowledgeRecord[]> {
+  const groups = new Map<string, KnowledgeRecord[]>();
+  for (const record of byId(group)) {
+    for (const concept of sortedUnique(record.frontmatter.concepts)) {
+      push(groups, concept, record);
+    }
+  }
+  return groups;
 }
 
 // ── page rendering ──────────────────────────────────────────────────────────────
@@ -248,8 +304,10 @@ function buildPage(
 
 /**
  * Compile the live records into the ordered list of L2 then L3 pages (each altitude
- * sorted by key). Superseded records are excluded — the compiled tier presents only
- * the current corpus.
+ * sorted by key; a split service's sub-pages sort together, keyed `service/concept`).
+ * Superseded records are excluded — the compiled tier presents only the current
+ * corpus. A service's parent index (when it has split) is not a page in its own
+ * right — see {@link curate}, which renders it from these sub-pages.
  */
 export function compilePages(
   records: readonly KnowledgeRecord[],
@@ -258,7 +316,16 @@ export function compilePages(
   const resolved = resolveConfig(config);
   const { l2, l3 } = bucketRecords(liveRecords(records));
   const pages: CompiledPage[] = [];
-  for (const [key, group] of sortedEntries(l2)) pages.push(buildPage("L2", key, group, resolved));
+  for (const [repo, group] of sortedEntries(l2)) {
+    const seams = splitConcepts(group);
+    if (seams.length >= MIN_SPLIT_CONCEPTS) {
+      for (const [concept, subGroup] of sortedEntries(fanOutByConcept(group))) {
+        pages.push(buildPage("L2", `${repo}/${concept}`, subGroup, resolved));
+      }
+    } else {
+      pages.push(buildPage("L2", repo, group, resolved));
+    }
+  }
   for (const [key, group] of sortedEntries(l3)) pages.push(buildPage("L3", key, group, resolved));
   return pages;
 }
@@ -295,12 +362,57 @@ export function renderCompiledIndex(pages: readonly CompiledPage[], config: Cura
   return `${[...header, ...rows].join("\n")}\n`;
 }
 
+// ── split-acting parent index ──────────────────────────────────────────────────
+
+/**
+ * Render a split service's parent page as a wikilinked index over its
+ * `service/concept` sub-pages. This replaces the plain L2 card that would otherwise
+ * live at the same path — the curator never emits both for one service.
+ */
+function renderParentIndex(repo: string, subPages: readonly CompiledPage[]): string {
+  const lines: string[] = [
+    `# L2 index: ${repo}`,
+    "",
+    `Split into ${subPages.length} concept-scoped page${
+      subPages.length === 1 ? "" : "s"
+    }. Compiled from record frontmatter — do not edit by hand.`,
+    "",
+  ];
+  for (const page of subPages) {
+    // Sub-pages live alongside the parent under compiled/l2/, so the link is just the filename.
+    const rel = page.path.slice(`${CORPUS_LAYOUT.compiledL2}/`.length);
+    lines.push(
+      `- [[${page.key}]] — [\`${cell(page.key)}\`](${rel}) · ${page.records.length} record${
+        page.records.length === 1 ? "" : "s"
+      } · ${page.stale ? "STALE" : "current"}`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Group a compiled page list's split-service sub-pages back under their parent repo.
+ * A key is a sub-page key exactly when it contains `/` — only `service/concept` keys
+ * ever do, since repo and capability keys are plain slugs.
+ */
+function splitParents(pages: readonly CompiledPage[]): Array<[string, CompiledPage[]]> {
+  const groups = new Map<string, CompiledPage[]>();
+  for (const page of pages) {
+    if (page.altitude !== "L2") continue;
+    const slash = page.key.indexOf("/");
+    if (slash === -1) continue;
+    push(groups, page.key.slice(0, slash), page);
+  }
+  return sortedEntries(groups);
+}
+
 // ── full compiled set ─────────────────────────────────────────────────────────
 
 /**
- * Compile the complete tier — the L1 index plus every L2 card and L3 trace — as
- * corpus-relative files, sorted by path. Pure: the same records (in any order) and the
- * same `asOf` yield files with byte-identical content.
+ * Compile the complete tier — the L1 index, every L2 card/sub-page and L3 trace,
+ * plus a wikilinked parent index for each split service — as corpus-relative files,
+ * sorted by path. Pure: the same records (in any order) and the same `asOf` yield
+ * files with byte-identical content.
  */
 export function curate(
   records: readonly KnowledgeRecord[],
@@ -309,6 +421,12 @@ export function curate(
   const pages = compilePages(records, config);
   const files: GeneratedFile[] = pages.map((page) => ({ path: page.path, content: page.content }));
   files.push({ path: CORPUS_LAYOUT.compiledIndex, content: renderCompiledIndex(pages, config) });
+  for (const [repo, subPages] of splitParents(pages)) {
+    files.push({
+      path: `${CORPUS_LAYOUT.compiledL2}/${keyFileName(repo)}`,
+      content: renderParentIndex(repo, subPages),
+    });
+  }
   return files.sort((a, b) => a.path.localeCompare(b.path));
 }
 

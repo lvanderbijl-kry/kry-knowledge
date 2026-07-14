@@ -176,12 +176,17 @@ describe("addMonths", () => {
 
 describe("size-split flagging", () => {
   it("flags an over-threshold page in the index with suggested seams", () => {
-    // Two records under one service, each contributing distinct concepts.
+    // Two records under one service, each contributing distinct concepts. `evidence`
+    // kind (not `synthesis`) so this stays a flag-only scenario — a *flagged* page is
+    // not the same as one the (deferred) LLM curator has actually split; see the
+    // "split-acting" describe block below for that trigger.
     const r1 = rec("01J9Z6H8Q0X4K3M2N1P5R7T9V0", {
+      kind: "evidence",
       repos: ["kry-user"],
       concepts: ["patient-user-link"],
     });
     const r2 = rec("01J9Z6H8Q0X4K3M2N1P5R7T9V1", {
+      kind: "evidence",
       repos: ["kry-user"],
       concepts: ["self-patient"],
     });
@@ -201,6 +206,112 @@ describe("size-split flagging", () => {
     expect(DEFAULT_SPLIT_THRESHOLD_LINES).toBeGreaterThan(page.lineCount);
     expect(page.overThreshold).toBe(false);
     expect(renderCompiledIndex([page], cfg())).toContain("| — |");
+  });
+});
+
+describe("split-acting (service/concept sub-pages)", () => {
+  // Two concept-scoped `synthesis` records — this is the (deferred) LLM curator's
+  // chunk-K4 output: it acted on a flagged `kry-user` page by writing one digest per
+  // suggested seam. That is the trigger this chunk compiles on.
+  const linkDigest = rec("01J9Z6H8Q0X4K3M2N1P5R7T9X0", {
+    title: "Patient/user link",
+    repos: ["kry-user"],
+    kind: "synthesis",
+    concepts: ["patient-user-link"],
+  });
+  const selfPatientDigest = rec("01J9Z6H8Q0X4K3M2N1P5R7T9X1", {
+    title: "Self-patient",
+    repos: ["kry-user"],
+    kind: "synthesis",
+    concepts: ["self-patient"],
+  });
+
+  it("compiles a service with ≥2 concept-scoped synthesis records into service/concept sub-pages", () => {
+    const pages = compilePages([linkDigest, selfPatientDigest], cfg());
+    expect(pages.map((p) => [p.altitude, p.key])).toEqual([
+      ["L2", "kry-user/patient-user-link"],
+      ["L2", "kry-user/self-patient"],
+    ]);
+    expect(pages.map((p) => p.path)).toEqual([
+      "compiled/l2/kry-user_patient-user-link.md",
+      "compiled/l2/kry-user_self-patient.md",
+    ]);
+    // Every sub-page is still L2 — splitting is within-tier, never promoted to L3.
+    expect(pages.every((p) => p.altitude === "L2")).toBe(true);
+  });
+
+  it("fans every live record for the service across its concept sub-pages, not just the digests", () => {
+    // A third, non-concept-scoped record (multiple concepts) for the same service.
+    const overview = rec("01J9Z6H8Q0X4K3M2N1P5R7T9X2", {
+      title: "kry-user overview",
+      repos: ["kry-user"],
+      kind: "evidence",
+      concepts: ["patient-user-link", "self-patient"],
+    });
+    const pages = compilePages([linkDigest, selfPatientDigest, overview], cfg());
+    const byKey = new Map(pages.map((p) => [p.key, p]));
+    expect(byKey.get("kry-user/patient-user-link")?.records.map((r) => r.frontmatter.id)).toEqual(
+      [linkDigest.frontmatter.id, overview.frontmatter.id].sort(),
+    );
+    expect(byKey.get("kry-user/self-patient")?.records.map((r) => r.frontmatter.id)).toEqual(
+      [selfPatientDigest.frontmatter.id, overview.frontmatter.id].sort(),
+    );
+  });
+
+  it("renders the parent as a wikilinked index over its sub-pages, at the pre-split path", () => {
+    const files = curate([linkDigest, selfPatientDigest], cfg());
+    const parent = files.find((f) => f.path === "compiled/l2/kry-user.md");
+    expect(parent).toBeDefined();
+    expect(parent!.content).toContain("# L2 index: kry-user");
+    expect(parent!.content).toContain("[[kry-user/patient-user-link]]");
+    expect(parent!.content).toContain("[[kry-user/self-patient]]");
+    expect(parent!.content).toContain("compiled/l2/kry-user_patient-user-link.md".split("/").pop()!);
+  });
+
+  it("L1 carries one row per sub-page, not one for the parent index", () => {
+    const pages = compilePages([linkDigest, selfPatientDigest], cfg());
+    const index = renderCompiledIndex(pages, cfg());
+    expect(pages).toHaveLength(2);
+    expect((index.match(/kry-user\//g) ?? []).length).toBe(2);
+    expect(index).not.toContain("| [`kry-user`]");
+  });
+
+  it("a single concept-scoped synthesis record is not enough to split", () => {
+    const pages = compilePages([linkDigest], cfg());
+    expect(pages).toHaveLength(1);
+    expect(pages[0].key).toBe("kry-user");
+  });
+
+  it("reverting the concept-scoped records recompiles back to the pre-split single page (byte-identical)", () => {
+    const overview = rec("01J9Z6H8Q0X4K3M2N1P5R7T9X2", {
+      title: "kry-user overview",
+      repos: ["kry-user"],
+      kind: "evidence",
+      concepts: ["patient-user-link", "self-patient"],
+    });
+    const preSplit = curate([overview], cfg());
+    const split = curate([overview, linkDigest, selfPatientDigest], cfg());
+    expect(split.some((f) => f.path === "compiled/l2/kry-user_patient-user-link.md")).toBe(true);
+
+    // Remove the concept-scoped digests: back below MIN_SPLIT_CONCEPTS, so the
+    // service recompiles to a plain page again — byte-identical to before the split.
+    const reverted = curate([overview], cfg());
+    expect(reverted).toEqual(preSplit);
+  });
+
+  it("leaves a multi-repo record's L3 trace untouched by service splitting", () => {
+    const pages = compilePages([linkDigest, selfPatientDigest, MULTI], cfg());
+    const l3 = pages.filter((p) => p.altitude === "L3");
+    expect(l3.map((p) => p.key)).toEqual(["booking"]);
+    expect(l3[0].records.map((r) => r.frontmatter.id)).toEqual([MULTI.frontmatter.id]);
+  });
+
+  it("is deterministic: order-independent and idempotent for a split service", () => {
+    const once = curate([linkDigest, selfPatientDigest], cfg());
+    const reordered = curate([selfPatientDigest, linkDigest], cfg());
+    const twice = curate([linkDigest, selfPatientDigest], cfg());
+    expect(reordered).toEqual(once);
+    expect(twice).toEqual(once);
   });
 });
 
