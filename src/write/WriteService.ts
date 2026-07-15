@@ -22,58 +22,18 @@
 import fs from "node:fs";
 import nodePath from "node:path";
 import { GitCorpus, type CommitterIdentity } from "../corpus/GitCorpus.js";
-import { CORPUS_LAYOUT, RECORD_EXT } from "../corpus/layout.js";
 import { RecordStore } from "../corpus/RecordStore.js";
 import { regenerateCorpus } from "../corpus/generators.js";
 import { regenerateCompiled, type Altitude } from "../corpus/curator.js";
-import {
-  frontmatterSchema,
-  serializeRecord,
-  RecordParseError,
-  type Citation,
-  type Frontmatter,
-  type RecordKind,
-} from "../corpus/schema.js";
+import type { Frontmatter, RecordKind } from "../corpus/schema.js";
 import type { Vocabulary } from "../corpus/Vocabulary.js";
 import { monotonicUlidFactory, type UlidFactory } from "../corpus/ulid.js";
 import { ReadModel } from "../read/ReadModel.js";
-import { assertNoPii } from "./pii.js";
-import { findCandidates, type DedupCandidate } from "./candidates.js";
+import { prepareWrite, WriteValidationError, type DedupCandidate } from "./prepareWrite.js";
+import type { CitationInput, WriteInput, WriteContext } from "./prepareWrite.js";
 
-/** An email-shaped value — an author must never be one (mirrors schema.ts). */
-const EMAIL_SHAPED = /[^@\s]+@[^@\s]+\.[^@\s]+/;
-
-/** A caller-supplied citation. `captured` is stamped by the service when omitted. */
-export interface CitationInput {
-  readonly ref: string;
-  readonly snapshot_sha: string;
-  readonly captured?: string;
-}
-
-/**
- * The write payload a caller supplies. Notably absent: `id`, `author`, `trust`,
- * `created`/`last_verified` — all server-owned. New writes are always `proposed`;
- * canonical promotion is a separate curator path.
- */
-export interface WriteInput {
-  readonly title: string;
-  readonly summary: string;
-  readonly body: string;
-  readonly repos: readonly string[];
-  readonly concepts: readonly string[];
-  readonly capabilities: readonly string[];
-  readonly kind: RecordKind;
-  readonly citations?: readonly CitationInput[];
-  readonly aliases?: readonly string[];
-  /** The id of a record this one replaces (optional). */
-  readonly supersedes?: string;
-}
-
-/** Per-write context resolved from the authenticated caller — never from the body. */
-export interface WriteContext {
-  /** The opaque author principal the record is attributed to. */
-  readonly author: string;
-}
+export { WriteValidationError };
+export type { CitationInput, WriteInput, WriteContext };
 
 /** The outcome of a successful write. */
 export interface WriteResult {
@@ -85,14 +45,6 @@ export interface WriteResult {
   readonly commit: string;
   /** Existing records that resemble the new one — supersede/merge candidates. */
   readonly candidates: DedupCandidate[];
-}
-
-/** Base class for write failures that are the *caller's* fault (→ 400 / tool error). */
-export class WriteValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "WriteValidationError";
-  }
 }
 
 /**
@@ -132,11 +84,6 @@ export interface WriteServiceOptions {
   readonly ulid?: UlidFactory;
   /** Clock for date fields; injectable for deterministic tests. Defaults to now. */
   readonly now?: () => Date;
-}
-
-/** `YYYY-MM-DD` in UTC. */
-function toIsoDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
 }
 
 export class WriteService {
@@ -196,90 +143,42 @@ export class WriteService {
   }
 
   private async writeLocked(input: WriteInput, ctx: WriteContext): Promise<WriteResult> {
-    // 1. PII gate over free text — before we allocate an id or touch disk.
-    assertNoPii({ title: input.title, summary: input.summary, body: input.body });
+    // Validate, reject PII, stamp server-owned fields, and compute dedup candidates
+    // against the pre-write corpus — the canonical step shared with `kb write`.
+    const prepared = prepareWrite(input, ctx, {
+      vocabulary: this.vocabulary,
+      model: this.models?.model,
+      ulid: this.nextId,
+      now: this.now,
+    });
 
-    // 2. Server-owned attribution. The author is the authenticated principal, never
-    //    the caller's input; refuse an email-shaped principal defensively.
-    if (EMAIL_SHAPED.test(ctx.author)) {
-      throw new WriteValidationError("author principal must be an opaque id, never an email");
-    }
-
-    // 3. Assemble the frontmatter with server-owned id/dates/trust and snapshotted
-    //    citations, then validate structurally + against the vocabulary.
-    const id = this.nextId();
-    const today = toIsoDate(this.now());
-    const citations: Citation[] = (input.citations ?? []).map((c) => ({
-      ref: c.ref,
-      snapshot_sha: c.snapshot_sha,
-      captured: c.captured ?? today,
-    }));
-    const frontmatter = {
-      id,
-      title: input.title,
-      summary: input.summary,
-      // New agent writes enter as `proposed`; canonical promotion is curator-owned.
-      trust: "proposed" as const,
-      kind: input.kind,
-      repos: [...input.repos],
-      concepts: [...input.concepts],
-      capabilities: [...input.capabilities],
-      aliases: [...(input.aliases ?? [])],
-      citations,
-      author: ctx.author,
-      created: today,
-      last_verified: today,
-      ...(input.supersedes !== undefined ? { supersedes: input.supersedes } : {}),
-    };
-
-    const parsed = frontmatterSchema.safeParse(frontmatter);
-    if (!parsed.success) {
-      const details = parsed.error.issues
-        .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
-        .join("; ");
-      throw new RecordParseError(`invalid record frontmatter — ${details}`);
-    }
-    if (this.vocabulary) {
-      this.vocabulary.assertValidConcepts(parsed.data.concepts);
-      this.vocabulary.assertValidCapabilities(parsed.data.capabilities);
-    }
-
-    // 4. Dedup/supersede candidates from the *pre-write* corpus (so the new record
-    //    never matches itself). Empty when the corpus isn't resident yet.
-    const candidates = this.models?.model
-      ? findCandidates(this.models.model, {
-          title: input.title,
-          summary: input.summary,
-          body: input.body,
-          repos: parsed.data.repos,
-          concepts: parsed.data.concepts,
-          capabilities: parsed.data.capabilities,
-        })
-      : [];
-
-    // 5. Persist: write the record file + regenerate, replayed on each push attempt
-    //    so a push race re-derives the tiers over the winner's records too.
-    const relPath = `${CORPUS_LAYOUT.records}/${id}${RECORD_EXT}`;
-    const recordMarkdown = serializeRecord({ frontmatter: parsed.data, body: input.body });
+    // Persist: write the record file + regenerate, replayed on each push attempt
+    // so a push race re-derives the tiers over the winner's records too.
     const prepare = (): void => {
-      const abs = nodePath.join(this.root, relPath);
+      const abs = nodePath.join(this.root, prepared.path);
       fs.mkdirSync(nodePath.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, recordMarkdown, "utf8");
+      fs.writeFileSync(abs, prepared.markdown, "utf8");
       regenerateCorpus(this.root);
       regenerateCompiled(this.root, { asOf: this.asOf, ttlMonths: this.ttlMonths });
     };
 
     const commit = await this.corpus.commitAndPush({
-      message: `Append record ${id}\n\n${parsed.data.title}`,
+      message: `Append record ${prepared.id}\n\n${prepared.frontmatter.title}`,
       branch: this.branch,
       committer: this.committer,
       prepare,
     });
 
-    // 6. Refresh the resident read model so the write is immediately visible to reads.
+    // Refresh the resident read model so the write is immediately visible to reads.
     this.refreshModel();
 
-    return { id, path: relPath, frontmatter: parsed.data, commit, candidates };
+    return {
+      id: prepared.id,
+      path: prepared.path,
+      frontmatter: prepared.frontmatter,
+      commit,
+      candidates: prepared.candidates,
+    };
   }
 
   /** Rebuild the resident model from disk and swap it in, closing the previous one. */
